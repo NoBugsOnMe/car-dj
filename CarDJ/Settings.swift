@@ -13,13 +13,6 @@ final class Settings: ObservableObject {
     @Published var cacheAhead: Int { didSet { d.set(cacheAhead, forKey: "cacheAhead") } }
     /// A Kokoro voice id on the PC ("af_heart"), or "iphone" for the phone's own speech.
     @Published var djVoice: String { didSet { d.set(djVoice, forKey: "djVoice") } }
-    /// EQ gains in dB (-9...9), applied live.
-    @Published var eq: Equalizer.Gains {
-        didSet {
-            d.set([eq.bass, eq.mid, eq.treble], forKey: "eq")
-            Equalizer.shared.set(eq)
-        }
-    }
     @Published var password: String { didSet { Keychain.set(password, for: "password") } }
     @Published var djToken: String { didSet { Keychain.set(djToken, for: "djToken") } }
 
@@ -33,10 +26,6 @@ final class Settings: ObservableObject {
         announce = d.object(forKey: "announce") as? Bool ?? true
         cacheAhead = d.object(forKey: "cacheAhead") as? Int ?? 3
         djVoice = d.string(forKey: "djVoice") ?? "af_heart"
-        let g = d.array(forKey: "eq") as? [Float] ?? [0, 0, 0]
-        let gains = g.count == 3 ? Equalizer.Gains(bass: g[0], mid: g[1], treble: g[2]) : Equalizer.Gains()
-        eq = gains
-        Equalizer.shared.set(gains)
         password = Keychain.get("password") ?? ""
         djToken = Keychain.get("djToken") ?? ""
         if let s = d.string(forKey: "sessionID") {

@@ -150,10 +150,10 @@ final class Player: ObservableObject {
         let item = AVPlayerItem(asset: asset)
         item.preferredForwardBufferDuration = 30
         itemIDs[ObjectIdentifier(item)] = id
-        // the EQ: an audio tap on the item's track (attached as soon as the track is known)
+        // the visualizer's audio tap on the item's track (attached as soon as the track is known)
         Task { [weak item] in
             if let track = try? await asset.loadTracks(withMediaType: .audio).first,
-               let mix = Equalizer.shared.audioMix(for: track) {
+               let mix = AudioTap.shared.audioMix(for: track) {
                 item?.audioMix = mix
             }
         }
