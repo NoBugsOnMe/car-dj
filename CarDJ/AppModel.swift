@@ -81,16 +81,22 @@ final class AppModel: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, A
         }
         let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16000,
                                        AVNumberOfChannelsKey: 1, AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue]
+        // the mic hears the car's speakers: silence the DJ's voice and mute the music while you speak
+        // (the car-noise calibration showed announcements and music ending up in the transcripts)
+        voicePlayer?.stop()
+        voicePlayer = nil
+        speech.stopSpeaking(at: .immediate)
+        player.volume = 0
         do {
             recorder = try AVAudioRecorder(url: recordURL, settings: settings)
             recorder?.record()
-            player.volume = 0.2          // music down while you speak
             isRecording = true
             error = nil
             maxTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: false) { [weak self] _ in
                 Task { @MainActor in if self?.isRecording == true { self?.stopAndSend() } }
             }
         } catch {
+            player.volume = 1
             self.error = "Recording failed: \(error.localizedDescription)"
         }
     }
@@ -183,7 +189,9 @@ final class AppModel: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, A
     func announce(_ text: String, voice: String? = nil) {
         let v = voice ?? settings.djVoice
         Task {
-            if v != "iphone", let wav = try? await dj.say(text, voice: v), let p = try? AVAudioPlayer(data: wav) {
+            guard !isRecording else { return }
+            if v != "iphone", let wav = try? await dj.say(text, voice: v), !isRecording,
+               let p = try? AVAudioPlayer(data: wav) {
                 voicePlayer = p
                 p.delegate = self
                 player.volume = 0.25
