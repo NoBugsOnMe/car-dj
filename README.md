@@ -26,3 +26,10 @@ uploads **CarDJ.ipa** as a build artifact for TrollStore.
 `POST /v1/command?stream=1` (JSON `text` or multipart `audio`, plus `session`, `now_playing`) streams
 NDJSON: `{"event":"first","id"}` then `{"event":"result","ids","replace","summary"}`. Also `/v1/played`,
 `/v1/more`, `/v1/warm`, `/v1/health`. Bearer token auth.
+
+## Install
+
+Every push to `main` publishes the build as the release **latest**: on the iPhone, open
+`https://github.com/NoBugsOnMe/car-dj/releases/latest/download/CarDJ.ipa` in Safari, then share the file to
+TrollStore (or paste that URL into TrollStore's "Install from URL"). Open Car DJ, fill in Settings, tap
+"Test connection".
