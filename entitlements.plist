@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Applied with ldid for TrollStore: an app identifier and a keychain group so the Keychain works. -->
+<plist version="1.0">
+<dict>
+	<key>application-identifier</key>
+	<string>CARDJAPP01.com.cardj.app</string>
+	<key>com.apple.developer.team-identifier</key>
+	<string>CARDJAPP01</string>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>CARDJAPP01.com.cardj.app</string>
+	</array>
+	<key>get-task-allow</key>
+	<false/>
+</dict>
+</plist>

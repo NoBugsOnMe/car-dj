@@ -1,0 +1,66 @@
+name: Build CarDJ.ipa (TrollStore)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          echo "iOS SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
+          brew install xcodegen ldid
+
+      - name: No API newer than iOS 16.4
+        run: |
+          # The compiler rejects unguarded newer APIs (deployment target 16.4); this also rejects guarded ones.
+          if grep -rnE '#available|#unavailable|@available\(iOS (1[7-9]|[2-9][0-9])' CarDJ; then
+            echo "::error::availability checks / newer-API code found"; exit 1
+          fi
+
+      - name: Generate the Xcode project
+        run: xcodegen generate
+
+      - name: Build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project CarDJ.xcodeproj -target CarDJ -configuration Release -sdk iphoneos \
+            SYMROOT="$PWD/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | grep -E 'error:|warning:|BUILD' || true
+          test -d build/Release-iphoneos/CarDJ.app
+
+      - name: Check the binary targets iOS 16.4
+        run: |
+          APP=build/Release-iphoneos/CarDJ.app
+          xcrun vtool -show-build "$APP/CarDJ" | tee vtool.txt
+          grep -E 'minos 16\.4' vtool.txt
+          test "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP/Info.plist")" = "16.4"
+          ls "$APP/Metadata.appintents" || echo "::warning::no App Intents metadata (Siri shortcut)"
+
+      - name: Fake-sign and package
+        run: |
+          APP=build/Release-iphoneos/CarDJ.app
+          ldid -Sentitlements.plist "$APP/CarDJ"
+          ldid -e "$APP/CarDJ"
+          mkdir -p Payload && cp -R "$APP" Payload/
+          zip -qry CarDJ.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CarDJ-ipa
+          path: CarDJ.ipa
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: build.log
+          retention-days: 7
