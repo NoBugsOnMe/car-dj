@@ -111,6 +111,22 @@ final class Player: ObservableObject {
         afterChange()
     }
 
+    func seek(to seconds: Double) {
+        guard current != nil else { return }
+        let t = max(0, seconds)
+        av.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in self?.updateNowPlaying() }
+        }
+        elapsed = t
+    }
+
+    /// The song's length: from Navidrome, else from the stream once AVFoundation knows it.
+    var duration: Double {
+        if let d = current?.duration, d > 0 { return d }
+        let s = av.currentItem?.duration.seconds ?? 0
+        return s.isFinite ? s : 0
+    }
+
     func play(at i: Int) {
         guard queue.indices.contains(i) else { return }
         index = i
@@ -134,6 +150,13 @@ final class Player: ObservableObject {
         let item = AVPlayerItem(asset: asset)
         item.preferredForwardBufferDuration = 30
         itemIDs[ObjectIdentifier(item)] = id
+        // the EQ: an audio tap on the item's track (attached as soon as the track is known)
+        Task { [weak item] in
+            if let track = try? await asset.loadTracks(withMediaType: .audio).first,
+               let mix = Equalizer.shared.audioMix(for: track) {
+                item?.audioMix = mix
+            }
+        }
         return item
     }
 
@@ -239,7 +262,7 @@ final class Player: ObservableObject {
         c.previousTrackCommand.addTarget { [weak self] _ in Task { @MainActor in self?.previous() }; return .success }
         c.changePlaybackPositionCommand.addTarget { [weak self] e in
             guard let e = e as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
-            Task { @MainActor in self?.av.seek(to: CMTime(seconds: e.positionTime, preferredTimescale: 600)) }
+            Task { @MainActor in self?.seek(to: e.positionTime) }
             return .success
         }
     }
