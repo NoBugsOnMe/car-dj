@@ -11,6 +11,8 @@ final class Settings: ObservableObject {
     @Published var username: String { didSet { d.set(username, forKey: "username") } }
     @Published var announce: Bool { didSet { d.set(announce, forKey: "announce") } }
     @Published var cacheAhead: Int { didSet { d.set(cacheAhead, forKey: "cacheAhead") } }
+    /// A Kokoro voice id on the PC ("af_heart"), or "iphone" for the phone's own speech.
+    @Published var djVoice: String { didSet { d.set(djVoice, forKey: "djVoice") } }
     @Published var password: String { didSet { Keychain.set(password, for: "password") } }
     @Published var djToken: String { didSet { Keychain.set(djToken, for: "djToken") } }
 
@@ -23,6 +25,7 @@ final class Settings: ObservableObject {
         username = d.string(forKey: "username") ?? ""
         announce = d.object(forKey: "announce") as? Bool ?? true
         cacheAhead = d.object(forKey: "cacheAhead") as? Int ?? 3
+        djVoice = d.string(forKey: "djVoice") ?? "af_heart"
         password = Keychain.get("password") ?? ""
         djToken = Keychain.get("djToken") ?? ""
         if let s = d.string(forKey: "sessionID") {

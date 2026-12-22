@@ -92,6 +92,28 @@ struct DJClient {
         URLSession.shared.dataTask(with: r).resume()
     }
 
+    /// The DJ's voice (Kokoro on the PC) saying `text`, as WAV.
+    func say(_ text: String, voice: String) async throws -> Data {
+        var r = try request("/v1/say")
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.httpBody = try JSONSerialization.data(withJSONObject: ["text": text, "voice": voice])
+        r.timeoutInterval = 15
+        let (data, response) = try await URLSession.shared.data(for: r)
+        try check(response)
+        return data
+    }
+
+    func voices() async throws -> [(id: String, name: String)] {
+        let r = try request("/v1/voices", method: "GET")
+        let (data, response) = try await URLSession.shared.data(for: r)
+        try check(response)
+        let j = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        return (j?["voices"] as? [[String: String]] ?? []).compactMap { v in
+            guard let id = v["id"], let name = v["name"] else { return nil }
+            return (id: id, name: name)
+        }
+    }
+
     func health() async throws -> String {
         let r = try request("/v1/health", method: "GET")
         let (data, response) = try await URLSession.shared.data(for: r)

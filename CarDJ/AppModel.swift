@@ -3,7 +3,7 @@ import Foundation
 
 /// Ties it together: the audio session, the mic button, requests to the DJ and what to do with its answers.
 @MainActor
-final class AppModel: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+final class AppModel: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     static let shared = AppModel()
 
     let settings = Settings.shared
@@ -179,15 +179,55 @@ final class AppModel: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     // MARK: spoken summary
 
-    private func announce(_ text: String) {
+    /// Says `text` in the DJ's voice (Kokoro on the PC); the iPhone's best installed voice if the PC can't.
+    func announce(_ text: String, voice: String? = nil) {
+        let v = voice ?? settings.djVoice
+        Task {
+            if v != "iphone", let wav = try? await dj.say(text, voice: v), let p = try? AVAudioPlayer(data: wav) {
+                voicePlayer = p
+                p.delegate = self
+                player.volume = 0.25
+                p.play()
+            } else {
+                speakOnPhone(text)
+            }
+        }
+    }
+
+    private func speakOnPhone(_ text: String) {
         let u = AVSpeechUtterance(string: text)
-        u.rate = AVSpeechUtteranceDefaultSpeechRate
-        player.volume = 0.3
+        u.rate = AVSpeechUtteranceDefaultSpeechRate * 0.95
+        u.voice = Self.bestPhoneVoice
+        player.volume = 0.25
         speech.speak(u)
     }
 
+    /// The best English voice installed (Premium, then Enhanced; download them in iOS Settings →
+    /// Accessibility → Spoken Content → Voices), female first.
+    static let bestPhoneVoice: AVSpeechSynthesisVoice? = {
+        let en = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("en") }
+        func rank(_ v: AVSpeechSynthesisVoice) -> Int {
+            let q = v.quality == .premium ? 0 : v.quality == .enhanced ? 1 : 2
+            return q * 10 + (v.gender == .female ? 0 : 1) + (v.language == "en-US" ? 0 : 2)
+        }
+        return en.min { rank($0) < rank($1) } ?? AVSpeechSynthesisVoice(language: "en-US")
+    }()
+
+    private var voicePlayer: AVAudioPlayer?
+
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) {
         Task { @MainActor in if !self.isRecording { self.player.volume = 1 } }
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ p: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor in
+            if !self.isRecording { self.player.volume = 1 }
+            self.voicePlayer = nil
+        }
+    }
+
+    func voices() async -> [(id: String, name: String)] {
+        (try? await dj.voices()) ?? []
     }
 
     // MARK: settings screen
