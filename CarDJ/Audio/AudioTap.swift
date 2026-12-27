@@ -3,8 +3,8 @@ import AVFoundation
 import MediaToolbox
 import os
 
-/// Reads the audio as it plays (an MTAudioProcessingTap on each AVPlayerItem, streamed or downloaded)
-/// and turns it into 32 log-spaced spectrum bars, 40 Hz – 16 kHz, for the visualizer. It never changes the sound.
+/// Sits in the audio path of every song (an MTAudioProcessingTap on its AVPlayerItem). It makes songs equally loud,
+/// and it turns what is heard into 32 log-spaced spectrum bars, 40 Hz – 16 kHz, for the visualizer.
 final class AudioTap {
     static let shared = AudioTap()
     static let bands = 32
@@ -16,11 +16,9 @@ final class AudioTap {
 
     fileprivate func publish(_ l: [Float]) { out.withLock { $0 = l } }
 
-    func reset() { publish([Float](repeating: 0, count: Self.bands)) }
-
-    /// An audio mix carrying a fresh tap for one item's audio track.
-    func audioMix(for track: AVAssetTrack) -> AVAudioMix? {
-        let state = TapState()
+    /// An audio mix carrying a fresh tap for one item's audio track. `gain` in dB.
+    func audioMix(for track: AVAssetTrack, gain: Double) -> AVAudioMix? {
+        let state = TapState(gain: Loudness.factor(gain))
         var callbacks = MTAudioProcessingTapCallbacks(
             version: kMTAudioProcessingTapCallbacksVersion_0,
             clientInfo: UnsafeMutableRawPointer(Unmanaged.passRetained(state).toOpaque()),
@@ -37,7 +35,54 @@ final class AudioTap {
     }
 }
 
-/// Per-item analysis state; all buffers allocated up front (the audio thread must not allocate).
+/// Makes songs equally loud without ever distorting: the gain is held back wherever a peak would go over the top.
+struct Loudness {
+    /// Just under full scale.
+    static let ceiling: Float = 0.97
+
+    /// dB -> factor, within what the DJ service may ask for.
+    static func factor(_ dB: Double) -> Float { dB.isFinite ? Float(pow(10, min(8, max(-20, dB)) / 20)) : 1 }
+
+    let target: Float
+    private(set) var current: Float = 1
+    private var room: Float = 1
+
+    init(target: Float) {
+        self.target = target
+        current = target       // no fade at the start of a song
+    }
+
+    /// The factor for the next stretch of audio whose loudest sample is `peak`. Down at once, back up over ~0.3 s.
+    mutating func next(peak: Float, seconds: Float) -> Float {
+        let over = peak * target
+        let allowed = over > Self.ceiling ? Self.ceiling / over : 1
+        let recovered = room + (1 - room) * (1 - expf(-seconds / 0.3))
+        room = min(allowed, recovered)
+        return target * room
+    }
+
+    /// Applies it: `samples` holds `frames` frames of `channels` interleaved channels.
+    /// Runs on the audio thread: no allocation, no locks.
+    static func apply(_ samples: UnsafeMutablePointer<Float>, frames: Int, channels: Int, from: Float, to: Float) {
+        // the change itself takes 64 frames (1.5 ms), so it makes no click
+        let ramp = from == to ? 0 : min(64, frames)
+        for i in 0..<ramp {
+            let g = from + (to - from) * Float(i + 1) / Float(ramp)
+            for c in 0..<channels { samples[i * channels + c] *= g }
+        }
+        let rest = (frames - ramp) * channels
+        if rest > 0 && to != 1 {
+            var g = to
+            vDSP_vsmul(samples + ramp * channels, 1, &g, samples + ramp * channels, 1, vDSP_Length(rest))
+        }
+        var low: Float = -1, high: Float = 1
+        vDSP_vclip(samples, 1, &low, &high, samples, 1, vDSP_Length(frames * channels))
+    }
+
+    mutating func settle(_ g: Float) { current = g }
+}
+
+/// Per-item state; all buffers allocated up front (the audio thread must not allocate).
 private final class TapState {
     static let log2n: vDSP_Length = 10
     static let n = 1 << 10                       // 1024-point FFT, ~43 updates a second at 44.1 kHz
@@ -53,8 +98,11 @@ private final class TapState {
     var fill = 0
     var nonInterleaved = true
     var isFloat = true
+    var rate: Float = 44100
+    var loudness: Loudness
 
-    init() {
+    init(gain: Float) {
+        loudness = Loudness(target: gain)
         vDSP_hann_window(&window, vDSP_Length(TapState.n), Int32(vDSP_HANN_NORM))
         setRate(44100)
     }
@@ -62,6 +110,7 @@ private final class TapState {
     deinit { vDSP_destroy_fftsetup(fft) }
 
     func setRate(_ sr: Double) {
+        rate = Float(sr)
         let lo = 40.0, hi = min(16000.0, sr / 2 - 1)
         for b in 0...AudioTap.bands {
             let f = lo * pow(hi / lo, Double(b) / Double(AudioTap.bands))
@@ -70,6 +119,24 @@ private final class TapState {
         for b in 1...AudioTap.bands where edges[b] <= edges[b - 1] {
             edges[b] = min(TapState.n / 2, edges[b - 1] + 1)
         }
+    }
+
+    func level(_ abl: UnsafeMutableAudioBufferListPointer, frames: Int) {
+        guard loudness.target != 1, frames > 0 else { return }
+        var peak: Float = 0
+        for b in abl {
+            guard let p = b.mData?.assumingMemoryBound(to: Float.self) else { continue }
+            var m: Float = 0
+            vDSP_maxmgv(p, 1, &m, vDSP_Length(frames * (nonInterleaved ? 1 : Int(b.mNumberChannels))))
+            peak = max(peak, m)
+        }
+        let from = loudness.current
+        let to = loudness.next(peak: peak, seconds: Float(frames) / rate)
+        for b in abl {
+            guard let p = b.mData?.assumingMemoryBound(to: Float.self) else { continue }
+            Loudness.apply(p, frames: frames, channels: nonInterleaved ? 1 : Int(b.mNumberChannels), from: from, to: to)
+        }
+        loudness.settle(to)
     }
 
     func analyse() {
@@ -121,6 +188,7 @@ private let tapProcess: MTAudioProcessingTapProcessCallback = { tap, frames, _, 
     let s = Unmanaged<TapState>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
     guard s.isFloat else { return }
     let abl = UnsafeMutableAudioBufferListPointer(bufferList)
+    s.level(abl, frames: Int(framesOut.pointee))
     guard let first = abl.first, let data = first.mData?.assumingMemoryBound(to: Float.self) else { return }
     // the first channel (left) is enough for a picture of the music
     let stride = s.nonInterleaved ? 1 : max(1, Int(first.mNumberChannels))

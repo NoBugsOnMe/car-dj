@@ -1,0 +1,837 @@
+import AVFoundation
+import MediaPlayer
+import UIKit
+
+/// The position in the current song. Separate from the player, so only what shows the time redraws twice a second.
+@MainActor
+final class PlayClock: ObservableObject {
+    @Published fileprivate(set) var elapsed: Double = 0
+    @Published fileprivate(set) var duration: Double = 0
+
+    var fraction: Double { duration > 0 ? min(1, max(0, elapsed / duration)) : 0 }
+}
+
+/// Plays the queue: AVQueuePlayer with the current song and the next one loaded, songs fetched ahead (SongStore),
+/// now-playing info and remote commands for the car's screen and the steering-wheel buttons.
+@MainActor
+final class Player: ObservableObject {
+    enum Status: Equatable {
+        case stopped, paused, loading, playing
+        /// Home can't be reached and nothing is saved: goes on by itself when the connection is back.
+        case waiting
+    }
+
+    enum Sleep: Equatable {
+        case at(Date)
+        case afterTrack
+    }
+
+    @Published private(set) var queue = PlayQueue()
+    @Published private(set) var status = Status.stopped
+    /// A DJ mix or spoken word: 15 / 30 s buttons, the position is remembered.
+    @Published private(set) var long = false
+    @Published private(set) var artwork: UIImage?
+    @Published private(set) var sleep: Sleep?
+    let clock = PlayClock()
+
+    var onTrackStarted: ((Track) -> Void)?
+    var onQueueLow: (() -> Void)?
+    /// Track, position, duration: every 15 s of long items, and when one is paused or left.
+    var onProgress: ((Track, Double, Double) -> Void)?
+    /// Something worth saving changed.
+    var onChange: (() -> Void)?
+    /// First sound after a new request (for the response times).
+    var onSound: (() -> Void)?
+    var onLike: ((Track, Bool) -> Void)?
+    var onDislike: ((Track) -> Void)?
+    /// Previous pressed twice quickly on the steering wheel.
+    var onTalk: (() -> Void)?
+
+    let songs: SongStore
+    private let settings: Settings
+    private let connection: Connection
+    private let av = AVQueuePlayer()
+
+    /// An AVPlayerItem and what it plays. `offset`: where in the song the audio we asked for begins.
+    private struct Loaded {
+        let item: AVPlayerItem
+        let entry: UUID
+        let offset: Double
+        let local: Bool
+        var seek: Double
+    }
+
+    private var loaded: [ObjectIdentifier: Loaded] = [:]
+    private var itemWatch: [ObjectIdentifier: NSKeyValueObservation] = [:]
+    private var watches: [NSKeyValueObservation] = []
+    private var timeObserver: Any?
+    /// The listener wants music: play as soon as there is something to play.
+    private var wantsPlay = false
+    /// Restored after a start of the app: loaded when play is pressed.
+    private var resumeAt: Double?
+    /// The queue ran out (or "next" was pressed on its last song): go on as soon as more songs arrive.
+    private var goOnWithMore = false
+    private var attempts = 0
+    private var loadingSince: Date?
+    private var awaitingSound = false
+    private var startedID: UUID?
+    private var lastProgress = Date.distantPast
+    private var detailsAsked: Set<String> = []
+    private var artworkID: String?
+    private var lastPrevious = Date.distantPast
+    private var pendingPrevious: Task<Void, Never>?
+    private var level: Float = 1
+    private var ducking: Float = 1
+    private var fade: Task<Void, Never>?
+
+    private var subsonic: Subsonic { Subsonic(settings: settings) }
+
+    init(settings: Settings, connection: Connection) {
+        self.settings = settings
+        self.connection = connection
+        songs = SongStore(limit: Int64(settings.cacheLimitGB) << 30)
+        av.actionAtItemEnd = .advance
+        watches = [
+            av.observe(\.currentItem, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor in self?.currentItemChanged() }
+            },
+            av.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor in self?.statusChanged() }
+            },
+        ]
+        timeObserver = av.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 2), queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+        let center = NotificationCenter.default
+        center.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: nil, queue: .main) { [weak self] n in
+            let item = n.object as? AVPlayerItem
+            Task { @MainActor in self?.itemFailed(item) }
+        }
+        center.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] n in
+            let item = n.object as? AVPlayerItem
+            Task { @MainActor in self?.itemEnded(item) }
+        }
+        setUpRemoteCommands()
+    }
+
+    // MARK: what is on
+
+    var current: Track? { queue.current?.track }
+    var isPlaying: Bool { status == .playing || status == .loading || status == .waiting }
+    var isSpoken: Bool { long && current?.kind == .spoken }
+    var speed: Double { isSpoken ? settings.spokenSpeed : 1 }
+
+    // MARK: changing the queue
+
+    /// Something new: play it from the first song (or `index`), `startAt` seconds in.
+    func start(_ tracks: [Track], index: Int = 0, startAt: Double? = nil, long: Bool = false) {
+        leaveLongItem()
+        queue = PlayQueue(tracks, at: index)
+        self.long = long
+        resumeAt = nil
+        attempts = 0
+        goOnWithMore = false
+        guard !tracks.isEmpty else {
+            stop()
+            return
+        }
+        awaitingSound = true
+        load(from: startAt)
+        play()
+        queueChanged()
+    }
+
+    /// Keep the current song, then these.
+    func replaceUpcoming(_ tracks: [Track], long: Bool? = nil) {
+        guard queue.current != nil else { return start(tracks, long: long ?? false) }
+        queue.replaceUpcoming(tracks)
+        if let long { self.long = long }
+        if goOnWithMore, queue.next != nil { return play(at: queue.index + 1) }
+        loadNext()
+        queueChanged()
+    }
+
+    func append(_ tracks: [Track]) {
+        let wasEmpty = queue.current == nil
+        queue.append(tracks)
+        if goOnWithMore, queue.next != nil { return play(at: queue.index + 1) }
+        if wasEmpty {
+            load(from: nil)
+            play()
+        } else {
+            loadNext()
+        }
+        queueChanged()
+    }
+
+    func playNext(_ tracks: [Track]) {
+        guard queue.current != nil else { return start(tracks) }
+        queue.insertNext(tracks)
+        loadNext()
+        queueChanged()
+    }
+
+    func moveUpcoming(from: IndexSet, to: Int) {
+        queue.moveUpcoming(from: from, to: to)
+        loadNext()
+        queueChanged()
+    }
+
+    func remove(_ entries: Set<UUID>) {
+        queue.remove(entries)
+        loadNext()
+        queueChanged()
+    }
+
+    func removeUpcoming() {
+        queue.removeUpcoming()
+        loadNext()
+        queueChanged()
+    }
+
+    func shuffleUpcoming() {
+        queue.shuffleUpcoming()
+        loadNext()
+        queueChanged()
+    }
+
+    /// Fills the queue without playing (after a start of the app).
+    func restore(_ saved: PlayQueue, position: Double, long: Bool) {
+        guard saved.current != nil else { return }
+        queue = saved
+        self.long = long
+        resumeAt = position
+        status = .paused
+        clock.elapsed = position
+        clock.duration = saved.current?.track.duration ?? 0
+        queueChanged(quietly: true)
+    }
+
+    // MARK: transport
+
+    func toggle() { isPlaying ? pause() : play() }
+
+    func play() {
+        guard queue.current != nil else { return }
+        wantsPlay = true
+        if av.currentItem == nil {
+            let at = resumeAt
+            resumeAt = nil
+            load(from: at)
+        }
+        tellStarted()
+        av.defaultRate = Float(speed)
+        // an item that begins in the middle is started once it has been moved there
+        if let l = currentLoaded, l.seek > 0, l.item.status != .readyToPlay {
+            setStatus(.loading)
+        } else {
+            av.play()
+        }
+        statusChanged()
+    }
+
+    func pause() {
+        wantsPlay = false
+        goOnWithMore = false
+        av.pause()
+        if status == .waiting { setStatus(.paused) }
+        reportProgress(force: true)
+        onChange?()
+    }
+
+    func stop() {
+        wantsPlay = false
+        av.pause()
+        unloadAll()
+        clock.elapsed = 0
+        clock.duration = 0
+        setStatus(.stopped)
+        updateNowPlaying()
+    }
+
+    func next() {
+        guard queue.next != nil else {
+            // the last song: go on as soon as the DJ has more (a book has nothing after it)
+            goOnWithMore = !long
+            onQueueLow?()
+            return
+        }
+        play(at: queue.index + 1)
+    }
+
+    func previous() {
+        if clock.elapsed > 4 || queue.index <= 0 { return restart() }
+        play(at: queue.index - 1)
+    }
+
+    func restart() {
+        seek(to: startOfSong(queue.current?.track))
+        if !isPlaying { play() }
+    }
+
+    func play(at index: Int) {
+        leaveLongItem()
+        guard queue.go(to: index) else { return }
+        resumeAt = nil
+        attempts = 0
+        goOnWithMore = false
+        load(from: nil)
+        play()
+        queueChanged()
+    }
+
+    func seek(to seconds: Double) {
+        guard queue.current != nil else { return }
+        let length = clock.duration
+        let t = max(0, length > 0 ? min(seconds, length - 1) : seconds)
+        clock.elapsed = t
+        guard let l = currentLoaded else {
+            resumeAt = t
+            return
+        }
+        let inside = t - l.offset
+        if l.local || (inside >= 0 && canSeek(l.item, to: inside)) {
+            l.item.seek(to: CMTime(seconds: inside, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                Task { @MainActor in self?.updateNowPlaying() }
+            }
+        } else {
+            // not received yet: ask Navidrome for the song from there on
+            load(from: t)
+            if wantsPlay { play() }
+        }
+        updateNowPlaying()
+        onChange?()
+    }
+
+    func skip(by seconds: Double) { seek(to: clock.elapsed + seconds) }
+
+    func setSpeed(_ s: Double) {
+        settings.spokenSpeed = min(2.5, max(0.5, s))
+        av.defaultRate = Float(speed)
+        if av.timeControlStatus != .paused { av.rate = Float(speed) }
+        updateNowPlaying()
+    }
+
+    func setLiked(_ id: String, _ liked: Bool) {
+        queue.update(id) { $0.liked = liked }
+        updateFeedback()
+        onChange?()
+    }
+
+    // MARK: volume (the listener's, the DJ talking over the music, silence while recording)
+
+    func changeVolume(by delta: Double) {
+        level = min(1, max(0.1, level + Float(delta)))
+        applyVolume(over: 0.3)
+    }
+
+    /// 1 = normal, 0.25 = under the DJ's voice, 0 = silent for the microphone.
+    func duck(to factor: Float, over seconds: Double) {
+        guard ducking != factor else { return }
+        ducking = factor
+        applyVolume(over: seconds)
+    }
+
+    private func applyVolume(over seconds: Double) {
+        fade?.cancel()
+        let to = level * ducking, from = av.volume
+        guard seconds > 0.05, abs(to - from) > 0.01 else {
+            av.volume = to
+            return
+        }
+        fade = Task { [weak self] in
+            let steps = 10
+            for i in 1...steps {
+                try? await Task.sleep(nanoseconds: UInt64(seconds / Double(steps) * 1e9))
+                guard !Task.isCancelled else { return }
+                self?.av.volume = from + (to - from) * Float(i) / Float(steps)
+            }
+        }
+    }
+
+    // MARK: sleep timer
+
+    /// Minutes from now; 0 = after this song; below 0 = off.
+    func setSleep(minutes: Int) {
+        sleep = minutes < 0 ? nil : minutes == 0 ? .afterTrack : .at(Date().addingTimeInterval(Double(minutes) * 60))
+        av.actionAtItemEnd = sleep == .afterTrack ? .pause : .advance
+    }
+
+    private func fallAsleep() {
+        sleep = nil
+        av.actionAtItemEnd = .advance
+        fade?.cancel()
+        fade = Task { [weak self] in
+            guard let self else { return }
+            let from = self.av.volume
+            for i in 1...40 {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                guard !Task.isCancelled else { return }
+                self.av.volume = from * (1 - Float(i) / 40)
+            }
+            self.pause()
+            self.av.volume = self.level * self.ducking
+        }
+    }
+
+    // MARK: loading songs into AVQueuePlayer
+
+    private var currentLoaded: Loaded? { av.currentItem.flatMap { loaded[ObjectIdentifier($0)] } }
+
+    /// Where a song begins when it is played from the start: after the silence.
+    private func startOfSong(_ t: Track?) -> Double {
+        guard settings.skipSilence, let s = t?.start, s > 0.4, s < 30 else { return 0 }
+        return s
+    }
+
+    private func make(_ entry: PlayQueue.Entry, from position: Double?) -> Loaded? {
+        let t = entry.track
+        let begin = position ?? startOfSong(t)
+        let asset: AVURLAsset, offset: Double, local: Bool
+        if let file = songs.localURL(t.id) {
+            asset = AVURLAsset(url: file)
+            offset = 0
+            local = true
+        } else {
+            // Navidrome cuts the beginning off for us; the last bit is skipped here
+            offset = begin >= 3 ? begin.rounded(.down) : 0
+            let kbps = connection.metered ? settings.cellularQuality : 256
+            guard let url = subsonic.streamURL(t.id, kbps: kbps, offset: offset) else { return nil }
+            // the stream is plain AAC without a file extension: tell AVFoundation the type
+            asset = AVURLAsset(url: url, options: ["AVURLAssetOutOfBandMIMETypeKey": "audio/aac"])
+            local = false
+        }
+        let item = AVPlayerItem(asset: asset)
+        item.preferredForwardBufferDuration = long ? 120 : 60
+        item.audioTimePitchAlgorithm = t.kind == .spoken ? .timeDomain : .spectral
+        if settings.skipSilence, let end = t.end, end > begin + 20, t.duration - end > 1.5 {
+            item.forwardPlaybackEndTime = CMTime(seconds: end + 0.2 - offset, preferredTimescale: 600)
+        }
+        let id = ObjectIdentifier(item)
+        let l = Loaded(item: item, entry: entry.id, offset: offset, local: local, seek: begin - offset > 0.25 ? begin - offset : 0)
+        loaded[id] = l
+        itemWatch[id] = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            Task { @MainActor in self?.itemStatusChanged(item) }
+        }
+        // the tap goes on as soon as the audio track is known
+        let gain = settings.evenLoudness ? t.gain ?? 0 : 0
+        Task { [weak item] in
+            if let track = try? await asset.loadTracks(withMediaType: .audio).first,
+               let mix = AudioTap.shared.audioMix(for: track, gain: gain) {
+                item?.audioMix = mix
+            }
+        }
+        return l
+    }
+
+    private func unloadAll() {
+        av.removeAllItems()
+        loaded.removeAll()
+        itemWatch.removeAll()
+    }
+
+    /// (Re)loads the current song from `position`, and the next one behind it.
+    private func load(from position: Double?) {
+        unloadAll()
+        guard let e = queue.current, let l = make(e, from: position) else { return }
+        clock.elapsed = l.offset + l.seek
+        clock.duration = e.track.duration
+        loadingSince = Date()
+        av.insert(l.item, after: nil)
+        loadNext()
+    }
+
+    /// Makes sure the song after the current one is the one in the queue.
+    private func loadNext() {
+        guard let cur = av.currentItem else { return }
+        for item in av.items() where item !== cur {
+            if loaded[ObjectIdentifier(item)]?.entry == queue.next?.id { continue }
+            av.remove(item)
+            forget(item)
+        }
+        if av.items().count < 2, let n = queue.next, let l = make(n, from: nil) { av.insert(l.item, after: cur) }
+    }
+
+    private func forget(_ item: AVPlayerItem) {
+        loaded[ObjectIdentifier(item)] = nil
+        itemWatch[ObjectIdentifier(item)] = nil
+    }
+
+    private func canSeek(_ item: AVPlayerItem, to seconds: Double) -> Bool {
+        item.seekableTimeRanges.contains {
+            let r = $0.timeRangeValue
+            return r.start.seconds - 0.5 <= seconds && seconds <= r.end.seconds - 1
+        }
+    }
+
+    // MARK: AVFoundation's news
+
+    private func itemStatusChanged(_ item: AVPlayerItem) {
+        let id = ObjectIdentifier(item)
+        guard var l = loaded[id] else { return }
+        switch item.status {
+        case .readyToPlay:
+            if l.seek > 0 {
+                let to = l.seek
+                l.seek = 0
+                loaded[id] = l
+                item.seek(to: CMTime(seconds: to, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                    Task { @MainActor in
+                        guard let self, item === self.av.currentItem, self.wantsPlay else { return }
+                        self.av.playImmediately(atRate: Float(self.speed))
+                    }
+                }
+            } else if item === av.currentItem, wantsPlay, av.timeControlStatus != .playing {
+                // the first seconds are here: start now instead of waiting for a long buffer
+                av.playImmediately(atRate: Float(speed))
+            }
+        case .failed:
+            itemFailed(item)
+        default:
+            break
+        }
+    }
+
+    private func currentItemChanged() {
+        guard let item = av.currentItem, let l = loaded[ObjectIdentifier(item)] else { return }
+        for old in loaded.values where old.item !== item && !av.items().contains(old.item) { forget(old.item) }
+        guard queue.current?.id != l.entry else { return }
+        if long, let t = current { onProgress?(t, clock.duration, clock.duration) }      // heard to the end
+        guard queue.advance(to: l.entry) else { return }
+        attempts = 0
+        clock.elapsed = l.offset
+        clock.duration = queue.current?.track.duration ?? 0
+        av.defaultRate = Float(speed)
+        loadNext()
+        queueChanged()
+    }
+
+    private func itemEnded(_ item: AVPlayerItem?) {
+        guard let item, let l = loaded[ObjectIdentifier(item)], l.entry == queue.current?.id else { return }
+        if sleep == .afterTrack {
+            sleep = nil
+            av.actionAtItemEnd = .advance
+            wantsPlay = false
+            av.pause()
+            if let t = current, long { onProgress?(t, clock.duration, clock.duration) }
+            if queue.go(to: queue.index + 1) {
+                unloadAll()
+                resumeAt = 0
+                clock.elapsed = 0
+                clock.duration = queue.current?.track.duration ?? 0
+                queueChanged()
+            }
+            statusChanged()
+        } else if queue.next == nil {
+            if let t = current, long { onProgress?(t, clock.duration, clock.duration) }
+            wantsPlay = false
+            goOnWithMore = !long
+            av.pause()
+            unloadAll()
+            resumeAt = 0
+            clock.elapsed = 0
+            setStatus(.paused)
+            onQueueLow?()
+        }
+    }
+
+    /// A song that can't be played: try again from the same place, then find out whether it is the song or the connection.
+    private func itemFailed(_ item: AVPlayerItem?) {
+        guard let item, let l = loaded[ObjectIdentifier(item)] else { return }
+        guard l.entry == queue.current?.id else {
+            // the next song didn't load ahead of time: it gets its chance when it is due
+            av.remove(item)
+            forget(item)
+            return
+        }
+        if l.local, let id = current?.id { Task { await songs.remove(id) } }     // a damaged file: stream it instead
+        recover()
+    }
+
+    private func recover() {
+        guard queue.current != nil, wantsPlay else { return }
+        attempts += 1
+        let at = clock.elapsed
+        unloadAll()
+        if attempts <= 2 {
+            setStatus(.loading)
+            Task { [weak self, entry = queue.current?.id] in
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                guard let self, self.wantsPlay, self.queue.current?.id == entry, self.av.currentItem == nil else { return }
+                self.load(from: at)
+                self.play()
+            }
+            return
+        }
+        Task { [weak self, entry = queue.current?.id] in
+            guard let self else { return }
+            let online = await self.connection.check()
+            guard self.wantsPlay, self.queue.current?.id == entry else { return }
+            if online {
+                // home answers, so it is this song: go on with the next
+                self.attempts = 0
+                if self.queue.next != nil { self.play(at: self.queue.index + 1) } else { self.setStatus(.paused) }
+            } else if let i = self.queue.entries.indices.first(where: { $0 > self.queue.index && self.songs.localURL(self.queue.entries[$0].track.id) != nil }) {
+                self.attempts = 0
+                self.play(at: i)
+            } else {
+                self.resumeAt = at
+                self.setStatus(.waiting)
+            }
+        }
+    }
+
+    /// Home answers again.
+    func connectionIsBack() {
+        guard status == .waiting else { return prefetch() }
+        attempts = 0
+        load(from: resumeAt)
+        resumeAt = nil
+        play()
+    }
+
+    private func tick() {
+        guard let l = currentLoaded, l.seek == 0 else { return }
+        let t = av.currentTime().seconds
+        guard t.isFinite else { return }
+        let now = l.offset + max(0, t)
+        if abs(now - clock.elapsed) > 0.05 { clock.elapsed = now }
+        if clock.duration <= 0, let d = av.currentItem?.duration.seconds, d.isFinite, d > 0 { clock.duration = l.offset + d }
+        if av.timeControlStatus == .playing {
+            if awaitingSound, t > 0.05 {
+                awaitingSound = false
+                onSound?()
+            }
+            if t > 5 { attempts = 0 }
+            loadingSince = nil
+            reportProgress(force: false)
+        } else if wantsPlay, let since = loadingSince, Date().timeIntervalSince(since) > 15 {
+            loadingSince = Date()
+            recover()
+        }
+        if case .at(let date) = sleep, Date() >= date { fallAsleep() }
+    }
+
+    private func statusChanged() {
+        guard status != .waiting || av.timeControlStatus == .playing else { return }
+        switch av.timeControlStatus {
+        case .playing:
+            loadingSince = nil
+            setStatus(.playing)
+        case .waitingToPlayAtSpecifiedRate:
+            if loadingSince == nil { loadingSince = Date() }
+            setStatus(.loading)
+        default:
+            if queue.current == nil {
+                setStatus(.stopped)
+            } else if !(wantsPlay && status == .loading) {
+                setStatus(.paused)
+            }
+        }
+    }
+
+    private func setStatus(_ s: Status) {
+        guard status != s else { return }
+        status = s
+        updateNowPlaying()
+    }
+
+    /// AVFoundation paused by itself (a call, a removed headset).
+    func pausedFromOutside() {
+        wantsPlay = false
+        setStatus(queue.current == nil ? .stopped : .paused)
+        reportProgress(force: true)
+        onChange?()
+    }
+
+    // MARK: long items
+
+    private func reportProgress(force: Bool) {
+        guard long, let t = current, clock.elapsed > 1 else { return }
+        guard force || Date().timeIntervalSince(lastProgress) >= 15 else { return }
+        lastProgress = Date()
+        onProgress?(t, clock.elapsed, clock.duration)
+    }
+
+    private func leaveLongItem() { reportProgress(force: true) }
+
+    // MARK: after every change
+
+    private func tellStarted() {
+        guard let e = queue.current, e.id != startedID else { return }
+        startedID = e.id
+        onTrackStarted?(e.track)
+        Task { await songs.touch(e.track) }
+    }
+
+    private func queueChanged(quietly: Bool = false) {
+        if !quietly { tellStarted() }
+        updateCommands()
+        updateArtwork()
+        updateFeedback()
+        updateNowPlaying()
+        fetchDetails()
+        prefetch()
+        if quietly { return }
+        onChange?()
+        if !long && queue.current != nil && queue.upcoming.count < 3 { onQueueLow?() }
+    }
+
+    /// Fetches the next songs. Long mixes only over Wi-Fi: an hour is more than 100 MB.
+    func prefetch() {
+        guard queue.current != nil, !connection.isOffline else { return }
+        let metered = connection.metered, kbps = metered ? settings.cellularQuality : 256
+        var list = Array(queue.upcoming.prefix(max(1, settings.cacheAhead))).map(\.track)
+        if !metered, let c = current { list.append(c) }
+        let wanted = list.filter { !metered || $0.duration < 1200 }.compactMap { t in
+            subsonic.streamURL(t.id, kbps: kbps).map { SongStore.Wanted(track: t, url: $0) }
+        }
+        let keep = ([queue.current].compactMap { $0 } + queue.upcoming.prefix(10)).map(\.track.id)
+        Task { await songs.fetch(wanted, keep: keep) }
+    }
+
+    /// Titles for songs the service sent as bare IDs (version 1 details only the first five).
+    private func fetchDetails() {
+        let from = max(0, queue.index)
+        for e in queue.entries[min(from, queue.entries.count)...].prefix(6) where !e.track.known && !detailsAsked.contains(e.track.id) {
+            let id = e.track.id
+            detailsAsked.insert(id)
+            Task {
+                guard let t = try? await subsonic.song(id) else {
+                    detailsAsked.remove(id)
+                    return
+                }
+                queue.update(id) { old in
+                    old.title = t.title
+                    old.artist = t.artist
+                    old.album = t.album
+                    old.duration = t.duration
+                    old.year = t.year
+                    old.cover = t.cover
+                    old.liked = t.liked
+                }
+                if current?.id == id {
+                    if clock.duration <= 0 { clock.duration = t.duration }
+                    updateArtwork()
+                    updateNowPlaying()
+                }
+            }
+        }
+    }
+
+    private func updateArtwork() {
+        guard let t = current else {
+            artworkID = nil
+            artwork = nil
+            return
+        }
+        let id = t.coverID
+        guard artworkID != id else { return }
+        artworkID = id
+        if let ready = CoverStore.shared.ready(id, .full) {
+            artwork = ready
+            return
+        }
+        Task {
+            let image = await CoverStore.shared.image(id, .full, from: subsonic)
+            guard artworkID == id else { return }
+            if image == nil { artworkID = nil }       // ask again with the next song or when home is back
+            artwork = image
+            updateNowPlaying()
+        }
+    }
+
+    // MARK: lock screen, Control Center, the car's screen
+
+    private func updateNowPlaying() {
+        let center = MPNowPlayingInfoCenter.default()
+        guard let t = current else {
+            center.nowPlayingInfo = nil
+            center.playbackState = .stopped
+            return
+        }
+        let going = status == .playing
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: t.known ? t.title : "Car DJ",
+            MPMediaItemPropertyArtist: t.artist,
+            MPMediaItemPropertyAlbumTitle: t.part ?? t.album,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: clock.elapsed,
+            MPNowPlayingInfoPropertyPlaybackRate: going ? speed : 0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: speed,
+            MPNowPlayingInfoPropertyPlaybackQueueIndex: max(0, queue.index),
+            MPNowPlayingInfoPropertyPlaybackQueueCount: queue.entries.count,
+        ]
+        if clock.duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = clock.duration }
+        if let image = artwork {
+            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        }
+        center.nowPlayingInfo = info
+        center.playbackState = isPlaying ? .playing : .paused
+    }
+
+    private func updateCommands() {
+        let c = MPRemoteCommandCenter.shared()
+        c.skipForwardCommand.isEnabled = long
+        c.skipBackwardCommand.isEnabled = long
+        c.likeCommand.isEnabled = current != nil
+        c.dislikeCommand.isEnabled = !long && current != nil
+    }
+
+    private func updateFeedback() {
+        MPRemoteCommandCenter.shared().likeCommand.isActive = current?.liked ?? false
+    }
+
+    private func setUpRemoteCommands() {
+        let c = MPRemoteCommandCenter.shared()
+        func on(_ command: MPRemoteCommand, _ action: @escaping @MainActor (Player) -> Void) {
+            command.addTarget { [weak self] _ in
+                guard let self else { return .commandFailed }
+                Task { @MainActor in action(self) }
+                return .success
+            }
+        }
+        on(c.playCommand) { $0.play() }
+        on(c.pauseCommand) { $0.pause() }
+        on(c.stopCommand) { $0.pause() }
+        on(c.togglePlayPauseCommand) { $0.toggle() }
+        on(c.nextTrackCommand) { $0.next() }
+        on(c.previousTrackCommand) { $0.previousPressed() }
+        on(c.skipForwardCommand) { $0.skip(by: 30) }
+        on(c.skipBackwardCommand) { $0.skip(by: -15) }
+        c.skipForwardCommand.preferredIntervals = [30]
+        c.skipBackwardCommand.preferredIntervals = [15]
+        c.likeCommand.localizedTitle = "Like"
+        c.dislikeCommand.localizedTitle = "Never play this again"
+        on(c.likeCommand) { p in
+            if let t = p.current { p.onLike?(t, !t.liked) }
+        }
+        on(c.dislikeCommand) { p in
+            if let t = p.current { p.onDislike?(t) }
+        }
+        c.changePlaybackPositionCommand.addTarget { [weak self] e in
+            guard let self, let e = e as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            let to = e.positionTime
+            Task { @MainActor in self.seek(to: to) }
+            return .success
+        }
+        updateCommands()
+    }
+
+    /// Previous on the steering wheel. With "talk" switched on, two quick presses open the microphone; one press then
+    /// waits a moment to see whether a second one follows.
+    private func previousPressed() {
+        guard settings.wheelTalk else { return previous() }
+        if Date().timeIntervalSince(lastPrevious) < 1 {
+            lastPrevious = .distantPast
+            pendingPrevious?.cancel()
+            onTalk?()
+            return
+        }
+        lastPrevious = Date()
+        pendingPrevious = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            if !Task.isCancelled { self?.previous() }
+        }
+    }
+}

@@ -1,0 +1,282 @@
+import XCTest
+
+/// Walks through the app against mock/server.py and photographs every screen. The pictures are the artifact "screenshots".
+final class WalkTests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUp() {
+        continueAfterFailure = true
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    override func tearDown() {
+        XCUIDevice.shared.orientation = .portrait
+        app?.terminate()
+    }
+
+    private func start(_ extra: [String: String] = [:], arguments: [String] = []) {
+        app = XCUIApplication()
+        app.launchEnvironment = ["CARDJ_DJ_URL": "http://127.0.0.1:8095", "CARDJ_ND_URL": "http://127.0.0.1:4533", "CARDJ_USER": "listener",
+                                 "CARDJ_PASSWORD": "secret", "CARDJ_TOKEN": "mock-token", "CARDJ_FAKE_MIC": "1", "CARDJ_RESET": "1"]
+            .merging(extra) { _, new in new }
+        app.launchArguments = arguments
+        app.launch()
+    }
+
+    private func photo(_ name: String) {
+        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+
+    @discardableResult
+    private func wait(_ e: XCUIElement, _ seconds: Double = 12, _ what: String = "", file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        let there = e.waitForExistence(timeout: seconds)
+        if !there { photo("missing-" + (what.isEmpty ? "element" : what)) }
+        XCTAssertTrue(there, "not there: \(what) \(e)", file: file, line: line)
+        return there
+    }
+
+    private func pause(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
+
+    /// By identifier, whatever kind of element SwiftUI makes of it.
+    private var mic: XCUIElement { app.descendants(matching: .any).matching(identifier: "mic").firstMatch }
+    private var position: XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Position'")).firstMatch }
+
+    private func seconds(_ e: XCUIElement) -> Int {
+        let parts = (e.value as? String ?? "").components(separatedBy: " of ").first?.split(separator: ":").compactMap { Int($0) } ?? []
+        return parts.reduce(0) { $0 * 60 + $1 }
+    }
+
+    private func ask(_ words: String) {
+        app.buttons["Library"].firstMatch.tap()
+        let field = app.searchFields.firstMatch
+        guard wait(field, 8, "search field") else { return }
+        field.tap()
+        field.typeText(words)
+        let ask = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Ask the DJ'")).firstMatch
+        if wait(ask, 8, "ask the DJ") { ask.tap() }
+    }
+
+    // MARK: the tests
+
+    func test1TalkAndListen() {
+        start()
+        guard wait(mic, 20, "microphone") else { return }
+        pause(2)
+        photo("01-welcome")
+
+        mic.tap()
+        wait(app.staticTexts["What would you like to hear?"], 4, "listening")
+        pause(0.3)
+        photo("02-listening")
+        pause(1.2)
+        photo("03-speaking")
+        // it stops by itself; the DJ says what it understood
+        wait(app.staticTexts["“play some night drive music”"].firstMatch, 10, "heard")
+        photo("04-understood")
+        wait(app.buttons["Neon Harbour"].firstMatch, 12, "choices")
+        pause(1)
+        photo("05-answer")
+
+        // the music really moves
+        wait(position, 5, "position")
+        let before = seconds(position)
+        pause(4)
+        let after = seconds(position)
+        XCTAssertGreaterThan(after, before, "the song doesn't advance (\(before) → \(after))")
+
+        app.buttons["Close"].firstMatch.tap()
+        pause(1)
+        photo("06-now-playing")
+
+        app.buttons["Add to favourites"].firstMatch.tap()
+        pause(0.5)
+        photo("07-liked")
+        app.buttons["Next"].firstMatch.tap()
+        pause(2.5)
+        app.buttons["Livelier"].firstMatch.tap()
+        wait(app.buttons["Back to what was playing"].firstMatch, 8, "undo")
+        photo("08-adjusted")
+        app.buttons["Close"].firstMatch.tap()
+
+        app.buttons["Up next"].firstMatch.tap()
+        wait(app.staticTexts["Now playing"], 5, "queue")
+        pause(1.5)
+        photo("09-queue")
+        app.buttons["Done"].firstMatch.tap()
+
+        pause(0.8)
+        app.buttons["More"].firstMatch.tap()
+        wait(app.staticTexts["Sleep timer"], 5, "more")
+        pause(1)
+        photo("10-more")
+        app.buttons["30 min"].firstMatch.tap()
+        pause(1)
+        photo("11-sleep-timer")
+    }
+
+    func test2Library() {
+        start()
+        guard wait(mic, 20, "microphone") else { return }
+        app.buttons["Library"].firstMatch.tap()
+        wait(app.staticTexts["Continue listening"], 10, "library")
+        pause(2.5)
+        photo("20-library")
+        app.swipeUp()
+        pause(1.5)
+        photo("21-library-shelves")
+        app.swipeUp()
+        pause(1.5)
+        photo("22-library-more")
+        for _ in 0..<3 { app.swipeDown() }
+
+        let field = app.searchFields.firstMatch
+        wait(field, 5, "search field")
+        field.tap()
+        field.typeText("neon")
+        wait(app.staticTexts["Songs"], 8, "search results")
+        pause(1.5)
+        photo("23-search")
+        let artist = app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Neon Harbour'")).firstMatch
+        if wait(artist, 4, "artist") { artist.tap() }
+        wait(app.buttons["Shuffle"].firstMatch, 8, "artist page")
+        pause(2)
+        photo("24-artist")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        pause(0.8)
+        if app.buttons["Cancel"].exists { app.buttons["Cancel"].firstMatch.tap() }
+        pause(0.8)
+
+        let albums = app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Albums'")).firstMatch
+        for _ in 0..<4 where !(albums.exists && albums.isHittable) { app.swipeUp(velocity: .slow) }
+        if wait(albums, 5, "albums") { albums.tap() }
+        wait(app.textFields["Filter"], 6, "album list")
+        pause(2.5)
+        photo("25-albums")
+        let album = app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Blue Hours'")).firstMatch
+        if wait(album, 5, "album") { album.tap() }
+        wait(app.buttons["Shuffle"].firstMatch, 6, "album page")
+        pause(2)
+        photo("26-album")
+        app.buttons["Shuffle"].firstMatch.tap()
+        wait(app.buttons["Pause"].firstMatch, 8, "playing")
+        pause(2.5)
+        photo("27-album-playing")
+    }
+
+    func test3BookAndMix() {
+        start()
+        guard wait(mic, 20, "microphone") else { return }
+        ask("continue my book")
+        wait(app.buttons["Back 15 seconds"], 10, "book")
+        pause(3)
+        photo("30-book")
+        XCTAssertGreaterThan(seconds(position), 750, "the book goes on where it was left")
+        app.buttons["Forward 30 seconds"].tap()
+        pause(3)
+        XCTAssertGreaterThan(seconds(position), 775)
+        if app.buttons["Close"].exists { app.buttons["Close"].firstMatch.tap() }
+        pause(1)
+        photo("31-book-clean")
+        ask("play a dj mix")
+        wait(app.staticTexts["Midnight Express 12"].firstMatch, 10, "mix")
+        pause(2.5)
+        photo("32-mix")
+    }
+
+    func test4Settings() {
+        start()
+        guard wait(mic, 20, "microphone") else { return }
+        app.buttons["Settings"].firstMatch.tap()
+        wait(app.staticTexts["Connected to home"], 10, "settings")
+        pause(1)
+        photo("40-settings")
+        for i in 1...3 {
+            app.swipeUp()
+            pause(0.8)
+            photo("4\(i)-settings")
+        }
+        for _ in 0..<5 { app.swipeDown() }
+        app.staticTexts["Connected to home"].firstMatch.tap()
+        let test = app.buttons["Test the connection"].firstMatch
+        if wait(test, 5, "connection test") { test.tap() }
+        wait(app.staticTexts["Signed in as listener"], 10, "test result")
+        photo("44-connection")
+    }
+
+    func test5FirstStartAndNews() {
+        start(["CARDJ_DJ_URL": "", "CARDJ_ND_URL": "", "CARDJ_USER": "", "CARDJ_PASSWORD": "", "CARDJ_TOKEN": ""])
+        wait(app.staticTexts["Welcome to Car DJ"], 15, "setup")
+        pause(1)
+        photo("50-setup")
+        app.terminate()
+        start(["CARDJ_NEWS": "1"])
+        wait(app.buttons["Let's go"], 15, "news")
+        pause(1)
+        photo("51-whats-new")
+        app.buttons["Let's go"].tap()
+        wait(mic, 5, "microphone")
+    }
+
+    func test6HomeOutOfReach() {
+        start(["CARDJ_DJ_URL": "http://127.0.0.1:9", "CARDJ_ND_URL": "http://127.0.0.1:9"])
+        guard wait(mic, 20, "microphone") else { return }
+        wait(app.staticTexts["Can't reach home"], 15, "offline hint")
+        mic.tap()
+        wait(app.buttons["Try again"].firstMatch, 25, "try again")
+        pause(1)
+        photo("60-offline")
+        app.buttons["Library"].firstMatch.tap()
+        pause(2)
+        photo("61-offline-library")
+    }
+
+    func test7Landscape() {
+        start()
+        guard wait(mic, 20, "microphone") else { return }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        pause(1.5)
+        photo("70-landscape-welcome")
+        mic.tap()
+        pause(1.6)
+        photo("71-landscape-listening")
+        wait(app.buttons["Neon Harbour"].firstMatch, 14, "choices")
+        pause(1)
+        photo("72-landscape-answer")
+        app.buttons["Close"].firstMatch.tap()
+        pause(1)
+        photo("73-landscape-now-playing")
+        app.buttons["Library"].firstMatch.tap()
+        pause(2.5)
+        photo("74-landscape-library")
+        app.buttons["Done"].firstMatch.tap()
+        pause(1)
+        app.buttons["Up next"].firstMatch.tap()
+        pause(1.5)
+        photo("75-landscape-queue")
+    }
+
+    func test8LargeText() {
+        start(arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
+        guard wait(mic, 20, "microphone") else { return }
+        pause(1.5)
+        photo("80-large-welcome")
+        mic.tap()
+        wait(app.buttons["Neon Harbour"].firstMatch, 16, "choices")
+        pause(1)
+        photo("81-large-answer")
+        app.buttons["Close"].firstMatch.tap()
+        pause(1)
+        photo("82-large-now-playing")
+        app.buttons["Library"].firstMatch.tap()
+        pause(2.5)
+        photo("83-large-library")
+        app.buttons["Done"].firstMatch.tap()
+        pause(1)
+        app.buttons["Settings"].firstMatch.tap()
+        pause(1.5)
+        photo("84-large-settings")
+    }
+}

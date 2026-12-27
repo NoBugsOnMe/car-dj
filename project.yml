@@ -10,14 +10,12 @@ settings:
     SWIFT_VERSION: "5.0"
     IPHONEOS_DEPLOYMENT_TARGET: "16.4"
     TARGETED_DEVICE_FAMILY: "1"
-    MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "2.0"
+    CURRENT_PROJECT_VERSION: "1"        # the workflow passes its run number
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_REQUIRED: "NO"
     CODE_SIGN_IDENTITY: ""
-    ENABLE_BITCODE: "NO"
-    # newer-than-16.4 API use is a compile error (Swift availability checking against the deployment target)
-    SWIFT_TREAT_WARNINGS_AS_ERRORS: "NO"
+    ENABLE_USER_SCRIPT_SANDBOXING: "NO"
 targets:
   CarDJ:
     type: application
@@ -31,3 +29,39 @@ targets:
         INFOPLIST_FILE: CarDJ/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: "NO"
+  CarDJTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests/Unit
+    dependencies:
+      - target: CarDJ
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: "YES"
+  CarDJUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: Tests/UI
+    dependencies:
+      - target: CarDJ
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: "YES"
+        TEST_TARGET_NAME: CarDJ
+schemes:
+  CarDJ:
+    build:
+      targets:
+        CarDJ: all
+        CarDJTests: [test]
+        CarDJUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - CarDJTests
+        - CarDJUITests

@@ -2,11 +2,15 @@ name: Build CarDJ.ipa (TrollStore)
 
 on:
   push:
-    branches: [main]
+    branches: [main, next]
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -17,6 +21,7 @@ jobs:
 
       - name: Toolchain
         run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app
           xcodebuild -version
           echo "iOS SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
           brew install xcodegen ldid
@@ -35,9 +40,11 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild -project CarDJ.xcodeproj -target CarDJ -configuration Release -sdk iphoneos \
-            SYMROOT="$PWD/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            SYMROOT="$PWD/build" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build 2>&1 | tee build.log | grep -E 'error:|warning:|BUILD' || true
           test -d build/Release-iphoneos/CarDJ.app
+          if grep -E 'warning:' build.log | grep -vE 'appintentsmetadataprocessor|Metadata extraction'; then echo "::warning::the build has warnings"; fi
 
       - name: Check the binary targets iOS 16.4
         run: |
@@ -61,18 +68,99 @@ jobs:
           path: CarDJ.ipa
           retention-days: 30
 
-      - name: Publish as the "latest" release (direct download for the iPhone)
-        if: github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest CarDJ.ipa --title "Car DJ (latest build)" --latest \
-            --notes "Built from ${GITHUB_SHA::7}. Install CarDJ.ipa with TrollStore."
-
       - uses: actions/upload-artifact@v5
         if: always()
         with:
           name: build-log
           path: build.log
           retention-days: 7
+
+  test:
+    name: Test (${{ matrix.device }})
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [iPhone 16, iPhone SE (3rd generation), iPhone 16 Pro Max]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Toolchain
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Simulator
+        run: |
+          RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['version'].startswith('18.5') and 'iOS' in r['name']][0])")
+          UDID=$(xcrun simctl create "test phone" "${{ matrix.device }}" "$RUNTIME")
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+          xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
+
+      - name: Mock server
+        run: |
+          python3 mock/server.py > mock.log 2>&1 &
+          for i in $(seq 60); do curl -sf http://127.0.0.1:8095/v1/health && break; sleep 1; done
+
+      - name: Unit and UI tests
+        run: |
+          set -o pipefail
+          SKIP=""
+          if [ "${{ matrix.device }}" != "iPhone 16" ]; then SKIP="-skip-testing:CarDJTests"; fi
+          xcodebuild test -project CarDJ.xcodeproj -scheme CarDJ -destination "id=$UDID" -resultBundlePath result.xcresult \
+            -derivedDataPath dd CODE_SIGNING_ALLOWED=NO $SKIP 2>&1 | tee test.log \
+            | grep -E "error:|warning: unre|Test Case.*(passed|failed)|Executed|BUILD|TEST" || true
+          grep -q "TEST SUCCEEDED" test.log
+
+      - name: Screenshots
+        if: always()
+        run: |
+          mkdir -p raw shots
+          xcrun xcresulttool export attachments --path result.xcresult --output-path raw || true
+          python3 - <<'EOF'
+          import json, os, re, shutil
+          m = json.load(open("raw/manifest.json"))
+          for t in m:
+              for a in t.get("attachments", []):
+                  name = re.sub(r"_\d+_[0-9A-F-]{36}", "", a.get("suggestedHumanReadableName") or a["exportedFileName"])
+                  shutil.copy(os.path.join("raw", a["exportedFileName"]), os.path.join("shots", name))
+          print(sorted(os.listdir("shots")))
+          EOF
+          tail -30 mock.log
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: screenshots ${{ matrix.device }}
+          path: shots
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: test-log ${{ matrix.device }}
+          path: |
+            test.log
+            mock.log
+          retention-days: 7
+
+  release:
+    # The direct download for the iPhone. Only from main, and only when the tests pass.
+    if: github.ref == 'refs/heads/main'
+    needs: [build, test]
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: CarDJ-ipa
+      - name: Publish as the "latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest CarDJ.ipa --title "Car DJ (latest build)" --latest \
+            --notes "Built from ${GITHUB_SHA::7}. Install CarDJ.ipa with TrollStore."
