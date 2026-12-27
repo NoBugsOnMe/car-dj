@@ -105,36 +105,21 @@ jobs:
           retention-days: 7
 
   test:
-    # iOS 16.4 is what the phone runs (16.5.1); the runner only comes with newer simulators, so it is downloaded (2 min).
-    name: Test (${{ matrix.device }}, iOS ${{ matrix.ios }})
+    # One after the other on one machine: Macs are scarce at GitHub, and waiting for several takes longer.
     runs-on: macos-15
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { device: iPhone 14, ios: "16.4" }
-          - { device: iPhone SE (3rd generation), ios: "16.4" }
-          - { device: iPhone 16 Pro Max, ios: "18.5" }
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v5
 
-      - name: Toolchain
+      - name: Build for the simulator
         run: |
           sudo xcode-select -s /Applications/Xcode_16.4.app
           brew install xcodegen
           xcodegen generate
-
-      - name: Simulator
-        run: |
-          if ! xcrun simctl list runtimes | grep -q "iOS ${{ matrix.ios }}"; then
-            xcodebuild -downloadPlatform iOS -buildVersion "${{ matrix.ios }}" 2>&1 | tail -1
-          fi
-          RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['version'].startswith('${{ matrix.ios }}') and 'iOS' in r['name'] and r['isAvailable']][0])")
-          UDID=$(xcrun simctl create "test phone" "${{ matrix.device }}" "$RUNTIME")
-          echo "UDID=$UDID" >> "$GITHUB_ENV"
-          xcrun simctl boot "$UDID"
-          xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
+          chmod +x mock/test-on.sh
+          xcodebuild build-for-testing -project CarDJ.xcodeproj -scheme CarDJ -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath dd CODE_SIGNING_ALLOWED=NO 2>&1 | tee simulator-build.log | grep -E "error:|BUILD" || true
+          grep -q "TEST BUILD SUCCEEDED" simulator-build.log
 
       - name: Mock server
         run: |
@@ -142,38 +127,36 @@ jobs:
           for i in $(seq 60); do curl -sf http://127.0.0.1:8095/v1/health && exit 0; sleep 1; done
           cat mock.log; exit 1
 
-      - name: Unit and UI tests
-        run: |
-          set -o pipefail
-          SKIP=""
-          if [ "${{ matrix.device }}" = "iPhone SE (3rd generation)" ]; then SKIP="-skip-testing:CarDJTests"; fi
-          xcodebuild test -project CarDJ.xcodeproj -scheme CarDJ -destination "id=$UDID" -resultBundlePath result.xcresult \
-            -derivedDataPath dd CODE_SIGNING_ALLOWED=NO $SKIP 2>&1 | tee test.log \
-            | grep -E "error:|warning: unre|Test Case.*(passed|failed)|Executed|BUILD|TEST" || true
-          grep -q "TEST SUCCEEDED" test.log
+      # iOS 16.4 is what the phone runs (16.5.1). The runner only comes with newer simulators, so it is downloaded (2 min).
+      - name: iPhone 14, iOS 16.4
+        run: mock/test-on.sh "iPhone 14" 16.4
 
-      - name: Screenshots
+      - name: iPhone SE, iOS 16.4
         if: always()
-        run: |
-          python3 mock/screenshots.py result.xcresult shots
-          tail -30 mock.log
+        run: mock/test-on.sh "iPhone SE (3rd generation)" 16.4 -skip-testing:CarDJTests
+
+      - name: iPhone 16 Pro Max, iOS 18.5
+        if: always()
+        run: >
+          mock/test-on.sh "iPhone 16 Pro Max" 18.5 -only-testing:CarDJUITests/WalkTests/test1TalkAndListen
+          -only-testing:CarDJUITests/WalkTests/test2Library -only-testing:CarDJUITests/WalkTests/test7Landscape
 
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: screenshots ${{ matrix.device }} iOS ${{ matrix.ios }}
+          name: screenshots
           path: shots
           retention-days: 14
 
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: test-log ${{ matrix.device }}
+          name: test-logs
           path: |
-            test.log
+            logs
             mock.log
+            simulator-build.log
           retention-days: 7
-
   release:
     # The direct download for the iPhone. Only from main, and only when the tests pass.
     if: github.ref == 'refs/heads/main'

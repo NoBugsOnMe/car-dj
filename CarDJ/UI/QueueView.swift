@@ -35,7 +35,7 @@ struct QueueView: View {
                         .accessibilityLabel("Queue options")
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Done") { model.sheet = nil }.font(.system(size: 17, weight: .semibold))
+                    Button("Done") { model.sheet = nil }.type(17, .semibold)
                 }
             }
         }
@@ -65,7 +65,7 @@ struct QueueView: View {
                                 Spacer()
                                 Image(systemName: "chevron.down").rotationEffect(.degrees(showPlayed ? 0 : -90))
                             }
-                            .font(.system(size: 15, weight: .semibold)).foregroundColor(.secondaryText).textCase(nil)
+                            .type(15, .semibold).foregroundColor(.secondaryText).textCase(nil)
                             .contentShape(Rectangle())
                         }
                     }
@@ -102,7 +102,7 @@ struct QueueView: View {
     private var length: String { Clock.length(player.queue.upcoming.reduce(0) { $0 + $1.track.duration }) }
 
     private func title(_ s: String) -> some View {
-        Text(s).font(.system(size: 15, weight: .semibold)).foregroundColor(.secondaryText).textCase(nil)
+        Text(s).type(15, .semibold).foregroundColor(.secondaryText).textCase(nil)
     }
 
     private func row(_ e: PlayQueue.Entry, faded: Bool) -> some View {

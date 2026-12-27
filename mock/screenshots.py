@@ -14,5 +14,8 @@ if not os.path.exists("raw/manifest.json"):
 for test in json.load(open("raw/manifest.json")):
     for a in test.get("attachments", []):
         name = re.sub(r"_\d+_[0-9A-F-]{36}", "", a.get("suggestedHumanReadableName") or a["exportedFileName"])
+        if not a["exportedFileName"].endswith(".png"):       # event logs, recordings
+            continue
+        name = re.sub(r"[^\w .-]", "", name)
         shutil.copy(os.path.join("raw", a["exportedFileName"]), os.path.join(folder, name))
 print(sorted(os.listdir(folder)))

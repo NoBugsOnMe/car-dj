@@ -105,9 +105,9 @@ private struct Header: View {
             Button(action: model.showMix) {
                 VStack(spacing: 2) {
                     Text(player.current == nil ? "Car DJ" : model.mix.title.isEmpty ? "Car DJ" : model.mix.title)
-                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                        .type(16, .bold, .rounded)
                         .foregroundColor(.white)
-                    subtitle.font(.system(size: 12, weight: .medium))
+                    subtitle.type(12, .medium)
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity)
@@ -202,23 +202,23 @@ private struct SongInfo: View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(player.current?.known == true ? player.current?.title ?? "" : "…")
-                    .font(.system(size: 25, weight: .bold, design: .rounded))
+                    .type(25, .bold, .rounded)
                     .lineLimit(1)
                     .minimumScaleFactor(0.72)
                 Text(player.current?.artist ?? "")
-                    .font(.system(size: 18, weight: .medium))
+                    .type(18, .medium)
                     .foregroundColor(.white.opacity(0.85))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 Text(detail)
-                    .font(.system(size: 14))
+                    .type(14)
                     .foregroundColor(.secondaryText)
                     .lineLimit(1)
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 0)
             RoundButton(symbol: player.current?.liked == true ? "heart.fill" : "heart",
-                        label: player.current?.liked == true ? "Remove from favourites" : "Add to favourites",
+                        label: player.current?.liked == true ? "Remove from favorites" : "Add to favorites",
                         size: 52, active: player.current?.liked == true, action: model.toggleLike)
         }
     }
@@ -285,7 +285,7 @@ struct Scrubber: View {
                 Spacer()
                 Text(total > 0 ? "−" + Clock.text(total - shown) : "")
             }
-            .font(.system(size: 13, weight: .medium).monospacedDigit())
+            .type(13, .medium).monospacedDigit()
             .foregroundColor(dragging == nil ? .secondaryText : .white)
         }
         .accessibilityElement()
@@ -470,13 +470,13 @@ private struct Welcome: View {
             Spacer(minLength: 0)
             VStack(spacing: 6) {
                 Text(library.home.greeting.isEmpty ? "Hello" : library.home.greeting)
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .type(34, .bold, .rounded)
                 Text("Tap the microphone and say what you want to hear.")
-                    .font(.system(size: 18))
+                    .type(18)
                     .foregroundColor(.secondaryText)
                     .multilineTextAlignment(.center)
             }
-            PickGrid(picks: Array((settings.presets + library.picks).prefix(4)))
+            PickGrid(picks: Array((settings.presets + library.picks).prefix(4))).padding(.horizontal, -18)
             Spacer(minLength: 0)
         }
     }
@@ -497,7 +497,7 @@ private struct CardStack: View {
             } else if talk.phase == .working && !talk.showing {
                 HStack(spacing: 12) {
                     WorkingRing(size: 20)
-                    Text(talk.heard ?? "One moment…").font(.system(size: 17, weight: .semibold)).lineLimit(1)
+                    Text(talk.heard ?? "One moment…").type(17, .semibold).lineLimit(1)
                 }
                 .padding(.horizontal, 20)
                 .frame(height: 50)
@@ -525,10 +525,10 @@ private struct CardView: View {
                     .background(Circle().fill(card.problem == nil ? AnyShapeStyle(LinearGradient.brand) : AnyShapeStyle(Color.brandOrange)))
                 VStack(alignment: .leading, spacing: 4) {
                     if let h = card.heard, !h.isEmpty {
-                        Text("“\(h)”").font(.system(size: 14, weight: .medium)).foregroundColor(.secondaryText).lineLimit(2)
+                        Text("“\(h)”").type(14, .medium).foregroundColor(.secondaryText).lineLimit(2)
                     }
                     Text(card.text.isEmpty ? "Did you mean something else?" : card.text)
-                        .font(.system(size: 18, weight: .semibold))
+                        .type(18, .semibold)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
@@ -539,7 +539,7 @@ private struct CardView: View {
                 .accessibilityLabel("Close")
             }
             if !card.choices.isEmpty {
-                Text("Did you mean").font(.system(size: 13, weight: .semibold)).foregroundColor(.faintText)
+                Text("Did you mean").type(13, .semibold).foregroundColor(.faintText)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(card.choices) { item in

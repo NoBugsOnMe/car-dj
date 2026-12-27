@@ -19,12 +19,12 @@ struct ListeningView: View {
                 .frame(width: low ? 210 : 280, height: low ? 210 : 280)
             VStack(spacing: 12) {
                 Text(title)
-                    .font(.system(size: low ? 28 : 34, weight: .bold, design: .rounded))
+                    .type(low ? 28 : 34, .bold, .rounded)
                     .multilineTextAlignment(.center)
                     .lineLimit(4)
                     .minimumScaleFactor(0.6)
                 Text(hint)
-                    .font(.system(size: 18, weight: .medium))
+                    .type(18, .medium)
                     .foregroundColor(.secondaryText)
                     .multilineTextAlignment(.center)
             }

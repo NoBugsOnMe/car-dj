@@ -83,7 +83,7 @@ final class PhoneMicrophone: Microphone {
 }
 
 #if DEBUG
-/// Quiet, two seconds of "speech", quiet: for the UI tests, where there is no microphone.
+/// Quiet, some "speech", quiet: for the UI tests, where there is no microphone.
 @MainActor
 final class ScriptedMicrophone: Microphone {
     private var began = Date()
@@ -94,7 +94,7 @@ final class ScriptedMicrophone: Microphone {
 
     func level() -> Float {
         let t = time
-        guard t > 0.7, t < 3.2 else { return -52 + Float.random(in: -2...2) }
+        guard t > 3.4, t < 6.4 else { return -52 + Float.random(in: -2...2) }
         return -24 + 7 * Float(sin(t * 13)) + Float.random(in: -3...3)
     }
 

@@ -22,7 +22,7 @@ struct LibraryView: View {
             .navigationTitle(library.home.greeting.isEmpty ? "Library" : library.home.greeting)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Done") { model.sheet = nil }.font(.system(size: 17, weight: .semibold))
+                    Button("Done") { model.sheet = nil }.type(17, .semibold)
                 }
             }
             .navigationDestination(for: Item.self) { ItemView(item: $0) }
@@ -76,7 +76,7 @@ struct LibraryView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 SectionTitle(title: title)
-                if let action { Button(action.0, action: action.1).font(.system(size: 16, weight: .semibold)).padding(.trailing, 20) }
+                if let action { Button(action.0, action: action.1).type(16, .semibold).padding(.trailing, 20) }
             }
             content()
         }
@@ -96,7 +96,7 @@ struct SectionTitle: View {
                     Text(more)
                     Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold))
                 }
-                .font(.system(size: 15, weight: .medium))
+                .type(15, .medium)
                 .foregroundColor(.secondaryText)
             }
         }
@@ -126,8 +126,8 @@ struct PickGrid: View {
                             .foregroundColor(.white)
                             .frame(width: 34)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(pick.title).font(.system(size: 17, weight: .bold, design: .rounded)).lineLimit(2).minimumScaleFactor(0.8)
-                            if !pick.subtitle.isEmpty { Text(pick.subtitle).font(.system(size: 13)).foregroundColor(.white.opacity(0.75)).lineLimit(1) }
+                            Text(pick.title).type(17, .bold, .rounded).lineLimit(2).minimumScaleFactor(0.8)
+                            if !pick.subtitle.isEmpty { Text(pick.subtitle).type(13).foregroundColor(.white.opacity(0.75)).lineLimit(1) }
                         }
                         Spacer(minLength: 0)
                     }
@@ -232,9 +232,9 @@ struct ItemCard: View {
                 .overlay(alignment: .bottom) {
                     if let p = item.progress, p > 0 { ProgressLine(value: p).padding(10) }
                 }
-            Text(item.title).font(.system(size: 15, weight: .semibold)).foregroundColor(.white).lineLimit(2).multilineTextAlignment(.leading)
+            Text(item.title).type(15, .semibold).foregroundColor(.white).lineLimit(2).multilineTextAlignment(.leading)
             if !item.subtitle.isEmpty {
-                Text(item.subtitle).font(.system(size: 13)).foregroundColor(.secondaryText).lineLimit(1)
+                Text(item.subtitle).type(13).foregroundColor(.secondaryText).lineLimit(1)
             }
         }
         .accessibilityElement(children: .combine)

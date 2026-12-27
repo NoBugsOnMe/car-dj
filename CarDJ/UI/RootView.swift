@@ -51,7 +51,7 @@ struct RootView: View {
     }
 }
 
-/// "Added to your favourites": gone after two seconds.
+/// "Added to your favorites": gone after two seconds.
 struct NoticeView: View {
     @EnvironmentObject private var model: AppModel
 
@@ -59,7 +59,7 @@ struct NoticeView: View {
         ZStack {
             if let text = model.notice {
                 Text(text)
-                    .font(.system(size: 16, weight: .semibold))
+                    .type(16, .semibold)
                     .padding(.horizontal, 20)
                     .frame(minHeight: 46)
                     .background(Capsule().fill(.regularMaterial))
@@ -84,8 +84,8 @@ struct MiniPlayer: View {
                     HStack(spacing: 12) {
                         CoverView(id: t.coverID, symbol: t.kind.symbol, corner: 8).frame(width: 48, height: 48)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(t.known ? t.title : "…").font(.system(size: 16, weight: .semibold)).lineLimit(1)
-                            Text(t.artist).font(.system(size: 13)).foregroundColor(.secondaryText).lineLimit(1)
+                            Text(t.known ? t.title : "…").type(16, .semibold).lineLimit(1)
+                            Text(t.artist).type(13).foregroundColor(.secondaryText).lineLimit(1)
                         }
                         Spacer(minLength: 0)
                     }
@@ -95,7 +95,7 @@ struct MiniPlayer: View {
                 .accessibilityHint("Back to the player")
                 RoundButton(symbol: player.isPlaying ? "pause.fill" : "play.fill", label: player.isPlaying ? "Pause" : "Play", size: 46, action: player.toggle)
             } else {
-                Text("What would you like to hear?").font(.system(size: 16, weight: .semibold)).foregroundColor(.secondaryText)
+                Text("What would you like to hear?").type(16, .semibold).foregroundColor(.secondaryText)
                 Spacer()
             }
             Button {

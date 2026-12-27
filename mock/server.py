@@ -213,7 +213,7 @@ def answer(ids, title, summary, **more):
         STATE["before"], STATE["queue"] = STATE["queue"], ids
     return {"request": STATE["n"], "intent": "play", "replace": "now", "ids": ids, "tracks": [track(i) for i in ids], "start_at": None, "long": False,
             "title": title, "kind": "songs", "cover": ids[0] if ids else None, "summary": summary, "say": summary, "heard": None, "choices": [],
-            "undo": bool(STATE["before"]), "action": None, "seconds": 0.31, **more}
+            "undo": STATE["n"] > 1, "action": None, "seconds": 0.31, **more}
 
 
 def play_item(kind, key, start=None, shuffle=False, restart=False):

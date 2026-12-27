@@ -95,7 +95,7 @@ struct WhatsPlayingIntent: AppIntent {
 
 struct LikeIntent: AppIntent {
     static var title: LocalizedStringResource = "Like this song"
-    static var description = IntentDescription("Adds the song that is playing to your favourites.")
+    static var description = IntentDescription("Adds the song that is playing to your favorites.")
     static var openAppWhenRun = false
 
     @MainActor
@@ -103,7 +103,7 @@ struct LikeIntent: AppIntent {
         let model = AppModel.shared
         guard let t = model.player.current else { return .result(dialog: "Nothing is playing.") }
         if !t.liked { model.toggleLike() }
-        return .result(dialog: IntentDialog(stringLiteral: "\(t.title) is one of your favourites now."))
+        return .result(dialog: IntentDialog(stringLiteral: "\(t.title) is one of your favorites now."))
     }
 }
 

@@ -78,6 +78,7 @@ final class Talk: ObservableObject {
             try microphone.start()
         } catch {
             onQuiet?(false)
+            failed()            // to be heard, too: this may have been the steering wheel
             onProblem?(error.localizedDescription)
             return
         }

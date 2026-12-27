@@ -118,6 +118,8 @@ final class Player: ObservableObject {
 
     var current: Track? { queue.current?.track }
     var isPlaying: Bool { status == .playing || status == .loading || status == .waiting }
+    /// Meant to play, even if iOS has just paused it for a call.
+    var isMeantToPlay: Bool { wantsPlay }
     var isSpoken: Bool { long && current?.kind == .spoken }
     var speed: Double { isSpoken ? settings.spokenSpeed : 1 }
 
@@ -214,7 +216,7 @@ final class Player: ObservableObject {
     func play() {
         guard queue.current != nil else { return }
         wantsPlay = true
-        if av.currentItem == nil {
+        if currentLoaded == nil {
             let at = resumeAt
             resumeAt = nil
             load(from: at)
@@ -290,7 +292,11 @@ final class Player: ObservableObject {
             return
         }
         let inside = t - l.offset
-        if l.local || (inside >= 0 && canSeek(l.item, to: inside)) {
+        if l.local && l.item.status != .readyToPlay {
+            var later = l               // AVFoundation refuses to move an item that isn't ready: as soon as it is
+            later.seek = max(0.01, inside)
+            loaded[ObjectIdentifier(l.item)] = later
+        } else if l.item.status == .readyToPlay && (l.local || (inside >= 0 && canSeek(l.item, to: inside))) {
             l.item.seek(to: CMTime(seconds: inside, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
                 Task { @MainActor in self?.updateNowPlaying() }
             }
@@ -376,7 +382,8 @@ final class Player: ObservableObject {
 
     // MARK: loading songs into AVQueuePlayer
 
-    private var currentLoaded: Loaded? { av.currentItem.flatMap { loaded[ObjectIdentifier($0)] } }
+    /// The item of the current song. Not `av.currentItem`: that is still nil for a moment after an item was put in.
+    private var currentLoaded: Loaded? { loaded.values.first { $0.entry == queue.current?.id } }
 
     /// Where a song begins when it is played from the start: after the silence.
     private func startOfSong(_ t: Track?) -> Double {
@@ -443,7 +450,7 @@ final class Player: ObservableObject {
 
     /// Makes sure the song after the current one is the one in the queue.
     private func loadNext() {
-        guard let cur = av.currentItem else { return }
+        guard let cur = currentLoaded?.item else { return }
         for item in av.items() where item !== cur {
             if loaded[ObjectIdentifier(item)]?.entry == queue.next?.id { continue }
             av.remove(item)
@@ -477,11 +484,11 @@ final class Player: ObservableObject {
                 loaded[id] = l
                 item.seek(to: CMTime(seconds: to, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
                     Task { @MainActor in
-                        guard let self, item === self.av.currentItem, self.wantsPlay else { return }
+                        guard let self, item === self.currentLoaded?.item, self.wantsPlay else { return }
                         self.av.playImmediately(atRate: Float(self.speed))
                     }
                 }
-            } else if item === av.currentItem, wantsPlay, av.timeControlStatus != .playing {
+            } else if l.entry == queue.current?.id, wantsPlay, av.timeControlStatus != .playing {
                 // the first seconds are here: start now instead of waiting for a long buffer
                 av.playImmediately(atRate: Float(speed))
             }
@@ -557,7 +564,7 @@ final class Player: ObservableObject {
             setStatus(.loading)
             Task { [weak self, entry = queue.current?.id] in
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
-                guard let self, self.wantsPlay, self.queue.current?.id == entry, self.av.currentItem == nil else { return }
+                guard let self, self.wantsPlay, self.queue.current?.id == entry, self.currentLoaded == nil else { return }
                 self.load(from: at)
                 self.play()
             }
@@ -591,7 +598,7 @@ final class Player: ObservableObject {
     }
 
     private func tick() {
-        guard let l = currentLoaded, l.seek == 0 else { return }
+        guard let l = currentLoaded, l.seek == 0, l.item === av.currentItem else { return }
         let t = av.currentTime().seconds
         guard t.isFinite else { return }
         let now = l.offset + max(0, t)

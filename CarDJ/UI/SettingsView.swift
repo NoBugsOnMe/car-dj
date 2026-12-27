@@ -121,7 +121,7 @@ struct SettingsView: View {
                 } header: { Text("About") }
             }
             .navigationTitle("Settings")
-            .toolbar { Button("Done") { model.sheet = nil }.font(.system(size: 17, weight: .semibold)) }
+            .toolbar { Button("Done") { model.sheet = nil }.type(17, .semibold) }
             .task {
                 usage = await model.player.songs.usage
                 let list = await model.voices()
@@ -318,7 +318,7 @@ struct WhatsNewView: View {
                 settings.seenVersion = AppEnvironment.version
                 model.sheet = nil
             } label: {
-                Text("Let's go").font(.system(size: 19, weight: .bold, design: .rounded)).foregroundColor(.black)
+                Text("Let's go").type(19, .bold, .rounded).foregroundColor(.black)
                     .frame(maxWidth: .infinity, minHeight: 58).background(Capsule().fill(Color.white))
             }
             .buttonStyle(PressStyle())

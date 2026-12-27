@@ -69,9 +69,8 @@ final class WalkTests: XCTestCase {
 
         mic.tap()
         wait(app.staticTexts["What would you like to hear?"], 4, "listening")
-        pause(0.3)
         photo("02-listening")
-        pause(1.2)
+        wait(app.staticTexts["I'm listening"], 6, "speaking")
         photo("03-speaking")
         // it stops by itself; the DJ says what it understood
         wait(app.staticTexts["“play some night drive music”"].firstMatch, 10, "heard")
@@ -91,7 +90,7 @@ final class WalkTests: XCTestCase {
         pause(1)
         photo("06-now-playing")
 
-        app.buttons["Add to favourites"].firstMatch.tap()
+        app.buttons["Add to favorites"].firstMatch.tap()
         pause(0.5)
         photo("07-liked")
         app.buttons["Next"].firstMatch.tap()
@@ -191,6 +190,12 @@ final class WalkTests: XCTestCase {
         guard wait(mic, 20, "microphone") else { return }
         app.buttons["Settings"].firstMatch.tap()
         wait(app.staticTexts["Connected to home"], 10, "settings")
+        app.staticTexts["Connected to home"].firstMatch.tap()
+        let test = app.buttons["Test the connection"].firstMatch
+        if wait(test, 5, "connection test") { test.tap() }
+        wait(app.staticTexts["Signed in as listener"], 10, "test result")
+        photo("44-connection")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
         pause(1)
         photo("40-settings")
         for i in 1...3 {
@@ -198,12 +203,6 @@ final class WalkTests: XCTestCase {
             pause(0.8)
             photo("4\(i)-settings")
         }
-        for _ in 0..<5 { app.swipeDown() }
-        app.staticTexts["Connected to home"].firstMatch.tap()
-        let test = app.buttons["Test the connection"].firstMatch
-        if wait(test, 5, "connection test") { test.tap() }
-        wait(app.staticTexts["Signed in as listener"], 10, "test result")
-        photo("44-connection")
     }
 
     func test5FirstStartAndNews() {
@@ -240,7 +239,7 @@ final class WalkTests: XCTestCase {
         pause(1.5)
         photo("70-landscape-welcome")
         mic.tap()
-        pause(1.6)
+        wait(app.staticTexts["I'm listening"], 8, "speaking")
         photo("71-landscape-listening")
         wait(app.buttons["Neon Harbour"].firstMatch, 14, "choices")
         pause(1)

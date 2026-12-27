@@ -83,7 +83,7 @@ struct ItemView: View {
             action()
         } label: {
             Label(title, systemImage: symbol)
-                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .type(18, .bold, .rounded)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .foregroundColor(strong ? .black : .white)

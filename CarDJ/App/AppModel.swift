@@ -191,7 +191,7 @@ final class AppModel: ObservableObject {
     private func audioEvent(_ e: AudioSession.Event) {
         switch e {
         case .interrupted:
-            wasPlaying = player.isPlaying
+            wasPlaying = wasPlaying || player.isMeantToPlay
             if talk.isListening { talk.cancel() }
             speaker.stop()
             player.pausedFromOutside()
@@ -465,7 +465,7 @@ final class AppModel: ObservableObject {
     private func like(_ t: Track, _ liked: Bool) {
         Haptics.tap(settings)
         player.setLiked(t.id, liked)
-        say(liked ? "Added to your favourites" : "Removed from your favourites")
+        say(liked ? "Added to your favorites" : "Removed from your favorites")
         Task {
             do {
                 try await dj.like(t.id, liked)

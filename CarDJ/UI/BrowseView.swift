@@ -266,7 +266,7 @@ struct TrackRow: View {
                         if on {
                             Image(systemName: "speaker.wave.2.fill").font(.system(size: 14, weight: .bold)).foregroundColor(palette.bright)
                         } else {
-                            Text("\(number)").font(.system(size: 16, weight: .medium).monospacedDigit()).foregroundColor(.secondaryText)
+                            Text("\(number)").type(16, .medium).monospacedDigit().foregroundColor(.secondaryText)
                         }
                     }
                     .frame(width: 30)
@@ -279,9 +279,9 @@ struct TrackRow: View {
                     if !line.isEmpty { Text(line).font(.subheadline).foregroundColor(.secondaryText).lineLimit(1) }
                 }
                 Spacer(minLength: 0)
-                if track.liked { Image(systemName: "heart.fill").font(.system(size: 12)).foregroundColor(palette.bright).accessibilityLabel("Favourite") }
+                if track.liked { Image(systemName: "heart.fill").font(.system(size: 12)).foregroundColor(palette.bright).accessibilityLabel("Favorite") }
                 if track.duration > 0 {
-                    Text(Clock.text(track.duration)).font(.system(size: 14).monospacedDigit()).foregroundColor(.faintText)
+                    Text(Clock.text(track.duration)).type(14).monospacedDigit().foregroundColor(.faintText)
                 }
             }
             .frame(minHeight: 60)

@@ -112,6 +112,27 @@ struct PressStyle: ButtonStyle {
     }
 }
 
+/// Text in our own sizes that still follows the text size chosen on the iPhone.
+private struct ScaledType: ViewModifier {
+    @ScaledMetric private var size: CGFloat
+    private let weight: Font.Weight
+    private let design: Font.Design
+
+    init(_ size: CGFloat, _ weight: Font.Weight, _ design: Font.Design) {
+        _size = ScaledMetric(wrappedValue: size, relativeTo: .body)
+        self.weight = weight
+        self.design = design
+    }
+
+    func body(content: Content) -> some View { content.font(.system(size: size, weight: weight, design: design)) }
+}
+
+extension View {
+    func type(_ size: CGFloat, _ weight: Font.Weight = .regular, _ design: Font.Design = .default) -> some View {
+        modifier(ScaledType(size, weight, design))
+    }
+}
+
 /// A round icon button, at least 48 points for a finger in a moving car.
 struct RoundButton: View {
     let symbol: String
@@ -144,7 +165,7 @@ struct Chip: View {
     var body: some View {
         HStack(spacing: 7) {
             if let symbol { Image(systemName: symbol).font(.system(size: 14, weight: .semibold)) }
-            Text(title).font(.system(size: 16, weight: .semibold)).lineLimit(1)
+            Text(title).type(16, .semibold).lineLimit(1)
         }
         .foregroundColor(prominent ? .black : .white)
         .padding(.horizontal, 15)
