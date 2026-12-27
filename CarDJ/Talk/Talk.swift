@@ -131,6 +131,7 @@ final class Talk: ObservableObject {
         }
         if !settings.autoStop { detector.leaveTheEndToYou() }
         headStart = HeadStart()
+        if settings.pause == .long { headStart.sure = 1.1 }         // someone who likes to think
         parts = []
         ticket = UUID().uuidString
         seenPauses = 0

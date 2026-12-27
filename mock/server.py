@@ -42,6 +42,8 @@ BOOKS = [("The Cartographer's Daughter", "Read by Edwin Hale", 9), ("A Short His
          ("Letters to a Young Engineer", "Rosa Whitlock", 5), ("Talks on Patience", "Anselm Grey", 12)]
 STATIONS = ["Chilled Valley", "Late Lounge", "Forest Psy", "Prank Call Hour"]
 PLAYLISTS = [("Road Trip", 42), ("Sunday Morning", 18), ("Workout", 31)]
+GENRES = ["Trance", "Rock", "House", "Hip Hop", "Trip Hop", "Reggae", "Jazz", "Ambient", "Drum & Bass", "Synth-pop", "Soul", "Funk", "Downtempo",
+          "Classical", "Folk", "Techno", "Dub", "Blues"]
 
 SONGS, ITEMS, IN = {}, {}, {}
 
@@ -91,6 +93,9 @@ def build():
     for p, n in PLAYLISTS:
         add("playlist", p, f"{n} songs", rng.sample(songs, 10))
     add("recording", "Voice memo from the pier", "1 min", [songs[0]], sid("memo"))
+    for n, g in enumerate(GENRES):
+        add("genre", g, f"{2310 // (n + 2)} songs", rng.sample(songs, 9))
+        ITEMS["genre", sid("genre", g)]["cover"] = None
     return songs
 
 
@@ -272,7 +277,7 @@ def home():
                       {"title": "A DJ mix", "subtitle": "Over an hour", "symbol": "record.circle", "text": "play a dj mix"},
                       {"title": "Continue the book", "subtitle": "Part 3 of 9", "symbol": "book.fill", "text": "continue my book"},
                       {"title": "Surprise me", "subtitle": "", "symbol": "sparkles", "text": "surprise me"}],
-            "recent": [{"text": "play some trip hop", "title": "Trip Hop", "ago": "yesterday"}, {"text": "something like Neon Harbour but calmer",
+            "recent": [{"text": "play some trip hop", "title": "Trip Hop", "ago": "yesterday"}, {"text": "play something like Neon Harbour",
                        "title": "Like Neon Harbour", "ago": "2 days ago"}, {"text": "play the album Low Orbit", "title": "Low Orbit", "ago": "last week"}],
             "shelves": [shelf("album", "Albums"), shelf("mix", "DJ Mixes"), shelf("spoken", "Spoken Word"), shelf("station", "Stations"),
                         shelf("playlist", "Playlists"), shelf("artist", "Artists")]}
@@ -330,7 +335,7 @@ class DJ(Base):
         if u.path == "/v1/browse":
             text = q.get("q", "").lower()
             found = [v for (k, _), v in ITEMS.items() if k == q.get("kind") and text in (v["title"] + v["subtitle"]).lower()]
-            if q.get("sort") == "name":
+            if q.get("sort") == "name" and q.get("kind") != "genre":
                 found.sort(key=lambda v: v["title"])
             o, n = int(q.get("offset", 0)), int(q.get("limit", 60))
             return self.send({"items": found[o:o + n], "total": len(found)})

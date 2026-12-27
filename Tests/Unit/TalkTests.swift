@@ -102,6 +102,15 @@ final class TalkTests: XCTestCase {
         XCTAssertEqual(talk.phase, .idle)
     }
 
+    func testLongPauseSettingLeavesMoreTime() {
+        settings.pause = .long
+        listen([1...2.5])
+        run(to: 3)
+        talk.aheadReturned(.answer)
+        run(to: 9) { !used.isEmpty }
+        XCTAssertEqual(stage.time, 3.6, accuracy: 0.11)
+    }
+
     func testAnswerIsThrownAwayWhenMoreFollows() {
         listen([1...2, 2.5...3.6])
         run(to: 2.45)

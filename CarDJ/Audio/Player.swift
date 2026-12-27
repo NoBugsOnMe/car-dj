@@ -36,6 +36,8 @@ final class Player: ObservableObject {
 
     var onTrackStarted: ((Track) -> Void)?
     var onQueueLow: (() -> Void)?
+    /// "Next" at the end of a DJ mix.
+    var onAnotherMix: (() -> Void)?
     /// Track, position, duration: every 15 s of long items, and when one is paused or left.
     var onProgress: ((Track, Double, Double) -> Void)?
     /// Something worth saving changed.
@@ -83,6 +85,7 @@ final class Player: ObservableObject {
     private var level: Float = 1
     private var ducking: Float = 1
     private var fade: Task<Void, Never>?
+    private var prefetching: Task<Void, Never>?
 
     private var subsonic: Subsonic { Subsonic(settings: settings) }
 
@@ -253,9 +256,13 @@ final class Player: ObservableObject {
 
     func next() {
         guard queue.next != nil else {
-            // the last song: go on as soon as the DJ has more (a book has nothing after it)
-            goOnWithMore = !long
-            onQueueLow?()
+            if !long {
+                // the last song: go on as soon as the DJ has more
+                goOnWithMore = true
+                onQueueLow?()
+            } else if current?.kind == .mix {
+                onAnotherMix?()         // a mix stands alone; after a book comes nothing
+            }
             return
         }
         play(at: queue.index + 1)
@@ -680,13 +687,22 @@ final class Player: ObservableObject {
         updateFeedback()
         updateNowPlaying()
         fetchDetails()
-        prefetch()
+        prefetchSoon()
         if quietly { return }
         onChange?()
         if !long && queue.current != nil && queue.upcoming.count < 3 { onQueueLow?() }
     }
 
-    /// Fetches the next songs. Long mixes only over Wi-Fi: an hour is more than 100 MB.
+    /// Fetches the next songs, but not in the first seconds of a new one: those come first.
+    private func prefetchSoon() {
+        prefetching?.cancel()
+        prefetching = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            if !Task.isCancelled { self?.prefetch() }
+        }
+    }
+
+    /// Long mixes only over Wi-Fi: an hour is more than 100 MB.
     func prefetch() {
         guard queue.current != nil, !connection.isOffline else { return }
         let metered = connection.metered, kbps = metered ? settings.cellularQuality : 256

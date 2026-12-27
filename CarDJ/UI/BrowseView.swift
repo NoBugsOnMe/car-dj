@@ -70,8 +70,12 @@ struct BrowseView: View {
                     .background(Capsule().fill(Color.surface))
                     Menu {
                         Picker("Order", selection: $sort) {
-                            Label("By name", systemImage: "textformat.abc").tag("name")
-                            Label("Recently added", systemImage: "clock").tag("recent")
+                            if kind == .genre {
+                                Label("Biggest first", systemImage: "chart.bar.fill").tag("name")
+                            } else {
+                                Label("By name", systemImage: "textformat.abc").tag("name")
+                            }
+                            if kind != .genre && kind != .playlist { Label("Recently added", systemImage: "clock").tag("recent") }
                             Label("Surprise me", systemImage: "shuffle").tag("random")
                         }
                     } label: {

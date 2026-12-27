@@ -114,6 +114,7 @@ final class AppModel: ObservableObject {
     private func connectParts() {
         player.onTrackStarted = { [weak self] t in self?.dj.played(t.id) }
         player.onQueueLow = { [weak self] in self?.askForMore() }
+        player.onAnotherMix = { [weak self] in self?.ask("play another mix", source: "pick") }
         player.onProgress = { [weak self] t, position, duration in self?.dj.progress(t.id, position: position, duration: duration) }
         player.onChange = { [weak self] in self?.saveSoon() }
         player.onSound = { [weak self] in self?.soundStarted() }

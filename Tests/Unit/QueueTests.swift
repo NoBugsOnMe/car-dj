@@ -88,3 +88,45 @@ final class QueueTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(PlayQueue.self, from: JSONEncoder().encode(q)), q)
     }
 }
+
+@MainActor
+final class NextTests: XCTestCase {
+    private func player(_ tracks: [Track], long: Bool) -> Player {
+        // no address: nothing is loaded, only the queue moves
+        let s = Settings(defaults: UserDefaults(suiteName: "next-tests-" + UUID().uuidString)!, environment: ["CARDJ_TEST": "1"])
+        let p = Player(settings: s, connection: Connection(settings: s))
+        p.start(tracks, long: long)
+        return p
+    }
+
+    func testAfterAMixComesAnother() {
+        let p = player([Track(id: "a", title: "A mix", duration: 4000, kind: .mix)], long: true)
+        var asked = 0
+        p.onAnotherMix = { asked += 1 }
+        p.next()
+        XCTAssertEqual(asked, 1)
+        XCTAssertEqual(p.current?.id, "a", "until the answer is there")
+    }
+
+    func testAfterTheLastChapterComesNothing() {
+        let p = player([Track(id: "a", title: "1", kind: .spoken), Track(id: "b", title: "2", kind: .spoken)], long: true)
+        var asked = 0
+        p.onAnotherMix = { asked += 1 }
+        p.onQueueLow = { asked += 1 }
+        p.next()
+        XCTAssertEqual(p.current?.id, "b")
+        p.next()
+        XCTAssertEqual(p.current?.id, "b")
+        XCTAssertEqual(asked, 0)
+    }
+
+    func testMoreSongsAreFetchedAtTheEnd() {
+        let p = player([Track(id: "a", title: "1")], long: false)
+        var low = 0
+        p.onQueueLow = { low += 1 }
+        p.next()
+        XCTAssertEqual(low, 1)
+        p.append([Track(id: "b", title: "2")])
+        XCTAssertEqual(p.current?.id, "b", "goes on by itself")
+    }
+}

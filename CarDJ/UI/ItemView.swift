@@ -94,12 +94,15 @@ struct ItemView: View {
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 
+    /// The order means something: numbers instead of covers.
+    private var inOrder: Bool { [Item.Kind.album, .mix, .spoken, .recording].contains(item.kind) }
+
     private func tracks(_ list: [Track]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             SectionTitle(title: item.kind == .artist ? "Songs" : item.kind == .spoken ? "Parts" : "Tracks")
             LazyVStack(spacing: 0) {
                 ForEach(Array(list.enumerated()), id: \.offset) { i, t in
-                    TrackRow(track: t, number: item.kind == .artist || item.kind == .playlist || item.kind == .station ? nil : i + 1) {
+                    TrackRow(track: t, number: inOrder ? i + 1 : nil) {
                         model.sheet = nil
                         model.play(shown, track: t.id)
                     }

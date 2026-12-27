@@ -286,6 +286,7 @@ struct WhatsNewView: View {
 
     private let news: [(String, String, String)] = [
         ("mic.fill", "Just talk", "One tap. It stops listening when you stop talking. Hold the button to talk like on a radio."),
+        ("bolt.fill", "Faster", "The DJ starts to think the moment you pause for breath."),
         ("square.grid.2x2.fill", "Your whole library", "Albums, DJ mixes, audiobooks and stations, by voice or by touch. Books go on where you stopped."),
         ("arrow.uturn.backward", "Misheard?", "Tap what you meant, or go back to what was playing."),
         ("speaker.wave.2.fill", "Even sound", "Songs are equally loud, and the silence between them is gone."),

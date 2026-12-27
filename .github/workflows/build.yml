@@ -98,16 +98,24 @@ jobs:
           retention-days: 30
 
       - uses: actions/upload-artifact@v5
-        if: always()
+        if: ${{ !cancelled() }}
         with:
           name: build-log
           path: build.log
           retention-days: 7
 
   test:
-    # One after the other on one machine: Macs are scarce at GitHub, and waiting for several takes longer.
+    name: Test (${{ matrix.phone }}, iOS ${{ matrix.ios }})
     runs-on: macos-15-intel      # Apple-silicon runners are often short; same Xcode
-    timeout-minutes: 75
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # iOS 16.4 is what the phone runs (16.5.1)
+          - { phone: iPhone 14, ios: "16.4", tests: "" }
+          - { phone: iPhone SE (3rd generation), ios: "16.4", tests: "-skip-testing:CarDJTests" }
+          - { phone: iPhone 16 Pro Max, ios: "18.5", tests: "-skip-testing:CarDJTests" }
     steps:
       - uses: actions/checkout@v5
 
@@ -116,45 +124,36 @@ jobs:
           sudo xcode-select -s /Applications/Xcode_16.4.app
           bash .github/tools.sh
 
+      - name: "In the background: the mock server, and the iOS 16.4 simulator, which the runner doesn't have"
+        run: |
+          nohup python3 mock/server.py > mock.log 2>&1 &
+          if [ "${{ matrix.ios }}" = 16.4 ]; then
+            nohup xcodebuild -downloadPlatform iOS -buildVersion 16.4 > runtime.log 2>&1 &
+          fi
+
       - name: Build for the simulator
         run: |
           xcodegen generate
-          chmod +x mock/test-on.sh
           xcodebuild build-for-testing -project CarDJ.xcodeproj -scheme CarDJ -destination "generic/platform=iOS Simulator" \
             -derivedDataPath dd CODE_SIGNING_ALLOWED=NO 2>&1 | tee simulator-build.log | grep -E "error:|BUILD" || true
           grep -q "TEST BUILD SUCCEEDED" simulator-build.log
 
-      - name: Mock server
+      - name: Unit and UI tests
         run: |
-          python3 mock/server.py > mock.log 2>&1 &
-          for i in $(seq 60); do curl -sf http://127.0.0.1:8095/v1/health && exit 0; sleep 1; done
-          cat mock.log; exit 1
-
-      # iOS 16.4 is what the phone runs (16.5.1). The runner only comes with newer simulators, so it is downloaded (2 min).
-      - name: iPhone 14, iOS 16.4
-        run: mock/test-on.sh "iPhone 14" 16.4
-
-      - name: iPhone SE, iOS 16.4
-        if: always()
-        run: mock/test-on.sh "iPhone SE (3rd generation)" 16.4 -skip-testing:CarDJTests
-
-      - name: iPhone 16 Pro Max, iOS 18.5
-        if: always()
-        run: >
-          mock/test-on.sh "iPhone 16 Pro Max" 18.5 -only-testing:CarDJUITests/WalkTests/test1TalkAndListen
-          -only-testing:CarDJUITests/WalkTests/test2Library -only-testing:CarDJUITests/WalkTests/test7Landscape
+          for i in $(seq 60); do curl -sf http://127.0.0.1:8095/v1/health && break; sleep 1; done
+          bash mock/test-on.sh "${{ matrix.phone }}" "${{ matrix.ios }}" ${{ matrix.tests }}
 
       - uses: actions/upload-artifact@v5
-        if: always()
+        if: ${{ !cancelled() }}
         with:
-          name: screenshots
+          name: screenshots ${{ matrix.phone }}
           path: shots
           retention-days: 14
 
       - uses: actions/upload-artifact@v5
-        if: always()
+        if: ${{ !cancelled() }}
         with:
-          name: test-logs
+          name: test-logs ${{ matrix.phone }}
           path: |
             logs
             mock.log

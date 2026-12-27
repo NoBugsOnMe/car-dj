@@ -85,6 +85,8 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(h.unfinished.first?.progress, 0.4)
         XCTAssertEqual(h.picks.count, 1)
         XCTAssertEqual(h.shelves.first?.total, 1203)
+        XCTAssertEqual(h.recent.first?.name, "Play jazz")
+        XCTAssertEqual(Recent(text: "play some Reggae", title: "Reggae").name, "Reggae")
         // what is kept on the phone comes back the same
         XCTAssertEqual(try decode(Home.self, String(decoding: JSONEncoder().encode(h), as: UTF8.self)), h)
         XCTAssertEqual(try decode(Home.self, "{}"), Home())

@@ -25,7 +25,7 @@ struct HeadStart: Equatable {
     }
 
     /// Silence after which an early answer counts: long enough not to cut anyone off.
-    static let sure = 0.6
+    var sure = 0.6
     /// How long to wait for a call that is out before sending everything again.
     static let patience = 3.0
     static let limit = 4
@@ -55,7 +55,7 @@ struct HeadStart: Equatable {
 
     /// `silence`: since the last word. `ended`: the end-of-speech rule is sure.
     func next(silence: Double, ended: Bool, now: Double) -> Step {
-        if call == .answer && (ended || silence >= Self.sure) { return .useAnswer }
+        if call == .answer && (ended || silence >= sure) { return .useAnswer }
         guard ended else { return .listen }
         return call == .out && now - cutAt < Self.patience ? .waitForAnswer : .sendAll
     }

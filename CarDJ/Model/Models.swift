@@ -106,7 +106,7 @@ struct Item: Identifiable, Equatable, Hashable, Codable {
             case .station: return "Stations"
             case .playlist: return "Playlists"
             case .recording: return "Recordings"
-            case .genre: return "Genres"
+            case .genre: return "Styles"
             case .song, .mixsong: return "Songs"
             case .series: return "Series"
             case .dj: return "DJs"
@@ -318,6 +318,8 @@ struct Recent: Identifiable, Equatable, Codable {
     var title: String
     var ago: String
     var id: String { text + "|" + ago }
+    /// What was meant ("Reggae"), or the words when the DJ didn't say.
+    var name: String { title.isEmpty ? text.prefix(1).uppercased() + text.dropFirst() : title }
 
     enum CodingKeys: String, CodingKey { case text, title, ago }
 

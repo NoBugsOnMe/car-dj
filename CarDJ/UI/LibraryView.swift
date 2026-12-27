@@ -56,6 +56,9 @@ struct LibraryView: View {
                         CardRow(items: shelf.items, wide: false)
                     }
                 }
+                if let s = library.styles, !s.items.isEmpty, !library.home.shelves.contains(where: { $0.id == Item.Kind.genre.rawValue }) {
+                    Styles(page: s)
+                }
                 if !library.supported {
                     Text("Browsing albums, mixes and books needs a newer DJ on your PC. Asking for them by voice works.")
                         .font(.footnote).foregroundColor(.faintText).padding(.horizontal, 20)
@@ -171,9 +174,8 @@ private struct RecentList: View {
                         HStack(spacing: 14) {
                             Image(systemName: "arrow.clockwise").font(.system(size: 15, weight: .semibold)).foregroundColor(.secondaryText)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(r.text.prefix(1).uppercased() + r.text.dropFirst()).font(.body.weight(.medium)).lineLimit(2)
-                                let line = [r.title, r.ago].filter { !$0.isEmpty }.joined(separator: " · ")
-                                if !line.isEmpty { Text(line).font(.footnote).foregroundColor(.secondaryText).lineLimit(1) }
+                                Text(r.name).font(.body.weight(.medium)).lineLimit(2)
+                                if !r.ago.isEmpty { Text(r.ago).font(.footnote).foregroundColor(.secondaryText).lineLimit(1) }
                             }
                             Spacer(minLength: 0)
                         }
@@ -182,7 +184,7 @@ private struct RecentList: View {
                     }
                     .buttonStyle(PressStyle(scale: 0.98))
                     let pinned = settings.isPinned(r.text)
-                    Button { settings.togglePin(Pick(title: r.title.isEmpty ? r.text : r.title, symbol: "star.fill", text: r.text)) } label: {
+                    Button { settings.togglePin(Pick(title: r.name, symbol: "star.fill", text: r.text)) } label: {
                         Image(systemName: pinned ? "pin.fill" : "pin").font(.system(size: 16, weight: .semibold))
                             .foregroundColor(pinned ? .white : .faintText)
                             .frame(width: 48, height: 48)
@@ -216,6 +218,31 @@ struct CardRow: View {
             .padding(.horizontal, 20)
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+}
+
+/// The biggest genres in two rows that scroll together.
+private struct Styles: View {
+    let page: Page
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            NavigationLink(value: Item.Kind.genre) { SectionTitle(title: Item.Kind.genre.plural, more: "All \(page.total.formatted())") }
+                .buttonStyle(PressStyle(scale: 0.98))
+            ScrollView(.horizontal, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(0..<2, id: \.self) { row in
+                        HStack(spacing: 8) {
+                            ForEach(page.items.enumerated().filter { $0.offset % 2 == row }.map(\.element)) { item in
+                                NavigationLink(value: item) { Chip(title: item.title) }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 20)
+            }
+            .buttonStyle(PressStyle())
+        }
     }
 }
 
@@ -336,8 +363,14 @@ struct PresetEditor: View {
                 if !library.recent.isEmpty {
                     Section {
                         ForEach(library.recent.filter { !settings.isPinned($0.text) }.prefix(8)) { r in
-                            Button { settings.togglePin(Pick(title: r.title.isEmpty ? r.text : r.title, symbol: "star.fill", text: r.text)) } label: {
-                                Label(r.text, systemImage: "plus.circle.fill").foregroundColor(.primary)
+                            Button { settings.togglePin(Pick(title: r.name, symbol: "star.fill", text: r.text)) } label: {
+                                Label {
+                                    VStack(alignment: .leading) {
+                                        Text(r.name)
+                                        if !r.ago.isEmpty { Text(r.ago).font(.footnote).foregroundColor(.secondary) }
+                                    }
+                                } icon: { Image(systemName: "plus.circle.fill") }
+                                .foregroundColor(.primary)
                             }
                         }
                     } header: { Text("From what you asked for") }

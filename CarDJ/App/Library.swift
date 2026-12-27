@@ -7,6 +7,8 @@ final class Library: ObservableObject {
     @Published private(set) var home: Home
     @Published private(set) var loading = false
     @Published private(set) var problem: AppError?
+    /// The biggest genres, and how many there are.
+    @Published private(set) var styles: Page?
     /// False with version 1 of the service, which has no library calls: that part of the screen is left out.
     @Published private(set) var supported = true
 
@@ -37,6 +39,7 @@ final class Library: ObservableObject {
                 home = h
                 if let data = try? JSONEncoder().encode(h) { try? data.write(to: Self.file, options: .atomic) }
             }
+            if styles == nil { styles = try? await client.browse(.genre, limit: 24) }
         } catch {
             let e = AppError.from(error)
             if e == .unsupported {
