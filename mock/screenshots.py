@@ -8,6 +8,7 @@ import sys
 
 result, folder = sys.argv[1:3]
 os.makedirs(folder, exist_ok=True)
+shutil.rmtree("raw", ignore_errors=True)
 subprocess.run(["xcrun", "xcresulttool", "export", "attachments", "--path", result, "--output-path", "raw"], check=False)
 if not os.path.exists("raw/manifest.json"):
     sys.exit("no attachments")
