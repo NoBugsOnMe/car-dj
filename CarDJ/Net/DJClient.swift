@@ -10,6 +10,8 @@ struct DJClient {
         /// A first song to play at once while the rest is being worked out.
         case first(Track, title: String?)
         case result(Answer)
+        /// To something sent at a pause: nothing was done yet, more may be coming.
+        case wait
     }
 
     struct Context {
@@ -32,15 +34,18 @@ struct DJClient {
 
     // MARK: requests in words
 
-    /// Sends words, or a recording, and reports what comes back line by line.
-    func command(text: String? = nil, audio: Data? = nil, context: Context,
+    /// Sends words, or a recording (in one or more parts), and reports what comes back line by line.
+    /// `ahead`: this is what was said until a pause. What is sent later with the same `ticket` replaces it.
+    func command(text: String? = nil, audio: [Data] = [], ticket: String? = nil, ahead: Bool = false, context: Context,
                  onEvent: @escaping @MainActor (Event) -> Void) async throws {
         var r = try request("/v1/command", query: [URLQueryItem(name: "stream", value: "1")], method: "POST")
         r.timeoutInterval = 75          // a hard request can take the DJ a while, the first song comes much sooner
         var fields: [String: Any] = ["session": settings.sessionID, "source": context.source]
         if let id = context.nowPlaying { fields["now_playing"] = id }
         if let p = context.position { fields["position"] = (p * 10).rounded() / 10 }
-        if let audio {
+        if let ticket { fields["ticket"] = ticket }
+        if ahead { fields["ahead"] = 1 }
+        if !audio.isEmpty {
             let form = Self.multipart(fields: fields.mapValues { "\($0)" }, audio: audio)
             r.setValue("multipart/form-data; boundary=\(form.boundary)", forHTTPHeaderField: "Content-Type")
             r.httpBody = form.body
@@ -57,16 +62,19 @@ struct DJClient {
         }
     }
 
-    static func multipart(fields: [String: String], audio: Data) -> (boundary: String, body: Data) {
+    static func multipart(fields: [String: String], audio: [Data]) -> (boundary: String, body: Data) {
         let boundary = "cardj-" + UUID().uuidString
         var body = Data()
         for (name, value) in fields.sorted(by: { $0.key < $1.key }) {
             body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))
         }
-        body.append(Data(("--\(boundary)\r\nContent-Disposition: form-data; name=\"audio\"; filename=\"request.m4a\"\r\n"
-                          + "Content-Type: audio/mp4\r\n\r\n").utf8))
-        body.append(audio)
-        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        for (i, part) in audio.enumerated() {
+            body.append(Data(("--\(boundary)\r\nContent-Disposition: form-data; name=\"audio\"; filename=\"request-\(i + 1).m4a\"\r\n"
+                              + "Content-Type: audio/mp4\r\n\r\n").utf8))
+            body.append(part)
+            body.append(Data("\r\n".utf8))
+        }
+        body.append(Data("--\(boundary)--\r\n".utf8))
         return (boundary, body)
     }
 
@@ -103,6 +111,8 @@ struct DJClient {
             return .first(l.tracks.first ?? Track(id: id), title: l.title)
         case "result":
             return .result(try JSONDecoder().decode(Answer.self, from: data))
+        case "wait":
+            return .wait
         case "error":
             throw AppError.server(l.summary.isEmpty ? "The DJ ran into a problem." : l.summary)
         default:
@@ -128,6 +138,8 @@ struct DJClient {
     }
 
     func undo() async throws -> Answer { try await post("/v1/undo", [:]) }
+    /// Called off: whatever was sent with this ticket counts as never said.
+    func forget(_ ticket: String) { notify("/v1/forget", ["ticket": ticket]) }
     func more() async throws -> Answer { try await post("/v1/more", [:], timeout: 40) }
     func dislike(_ id: String) async throws -> Answer { try await post("/v1/dislike", ["id": id]) }
 

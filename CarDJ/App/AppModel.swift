@@ -29,6 +29,24 @@ struct ResponseTimes: Equatable {
     var heard: Int?
     var answer: Int?
     var sound: Int?
+    /// From the last word, which is what the listener feels.
+    var wordToAnswer: Int?
+    var wordToSound: Int?
+    /// How often the recording was cut at a pause, and whether the answer to such a cut was used.
+    var cuts = 0
+    var ahead = false
+
+    var report: [String: Any] {
+        var r: [String: Any] = ["what": "request", "ahead": ahead ? 1 : 0, "cuts": cuts]
+        r["listening"] = listening
+        r["tap_to_send"] = tapToSend
+        r["send_to_heard"] = heard
+        r["send_to_answer"] = answer
+        r["answer_to_sound"] = sound
+        r["last_word_to_answer"] = wordToAnswer
+        r["last_word_to_sound"] = wordToSound
+        return r
+    }
 }
 
 enum Sheet: String, Identifiable {
@@ -59,17 +77,21 @@ final class AppModel: ObservableObject {
     /// The request being worked on, kept so that it can be sent again.
     private struct Request {
         var text: String?
-        var audio: Data?
+        var recording: Talk.Recording?
         var source: String
-        var listening: Double?
         var ended = Date()
     }
 
     private var lastRequest: Request?
     private var working: Task<Void, Never>?
+    /// What was sent at a pause, and its answer, until it is clear whether that was all.
+    private var ahead: Task<Void, Never>?
+    private var early: (answer: Answer, times: ResponseTimes)?
     private var firstID: String?
     private var askingMore = false
+    /// The answer has come and its music hasn't started yet.
     private var answeredAt: Date?
+    private var lastWord: Date?
     private var wasPlaying = false
     private var cardTimer: Task<Void, Never>?
     private var noticeTimer: Task<Void, Never>?
@@ -104,6 +126,7 @@ final class AppModel: ObservableObject {
             switch level {
             case .silent:
                 self.working?.cancel()          // a new request replaces the one being worked on
+                self.dropAhead()
                 self.speaker.stop()
                 self.dj.warm()
                 self.player.duck(to: 0, over: 0)
@@ -111,8 +134,14 @@ final class AppModel: ObservableObject {
             case .normal: self.player.duck(to: 1, over: 0.3)
             }
         }
-        talk.onRecording = { [weak self] data, seconds in
-            self?.send(Request(audio: data, source: "mic", listening: seconds))
+        talk.onRecording = { [weak self] r in self?.send(Request(recording: r, source: "mic")) }
+        talk.maySendAhead = { [weak self] in self?.connection.takesBack == true }
+        talk.onAhead = { [weak self] r in self?.sendAhead(r) }
+        talk.onAheadDropped = { [weak self] in self?.dropAhead() }
+        talk.onAheadUsed = { [weak self] r in self?.useAhead(r) }
+        talk.onForget = { [weak self] ticket in
+            self?.dropAhead()
+            self?.dj.forget(ticket)
         }
         talk.onProblem = { [weak self] text in self?.show(Card(text: text)) }
         talk.onCancel = { [weak self] in self?.working?.cancel() }
@@ -252,17 +281,29 @@ final class AppModel: ObservableObject {
             sheet = .setup
             return
         }
-        working?.cancel()
-        lastRequest = request
-        firstID = nil
-        hideCard()
-        speaker.stop()
+        start(request)
         working = Task { await run(request, spoken: spoken) }
     }
 
+    /// Makes room for the answer to this request.
+    private func start(_ request: Request) {
+        working?.cancel()
+        dropAhead()
+        lastRequest = request
+        lastWord = request.recording?.lastWord
+        firstID = nil
+        answeredAt = nil
+        hideCard()
+        speaker.stop()
+    }
+
+    private func context(_ source: String) -> DJClient.Context {
+        .init(nowPlaying: player.current?.id, position: player.clock.elapsed, source: source)
+    }
+
     private func run(_ request: Request, spoken: Bool) async {
-        let sent = Date()
-        var t = ResponseTimes(listening: request.listening.map { Int($0 * 1000) }, tapToSend: Self.ms(request.ended, sent))
+        let sent = Date(), r = request.recording
+        var t = ResponseTimes(listening: r.map { Int($0.seconds * 1000) }, tapToSend: Self.ms(request.ended, sent), cuts: r?.cuts ?? 0)
         var done = false
         // over a bad connection the request is tried again for a few seconds before giving up
         for wait in [0, 1, 2, 4] as [UInt64] {
@@ -270,8 +311,7 @@ final class AppModel: ObservableObject {
             if Task.isCancelled { return }
             do {
                 var received = false
-                try await dj.command(text: request.text, audio: request.audio,
-                                     context: .init(nowPlaying: player.current?.id, position: player.clock.elapsed, source: request.source)) { [weak self] e in
+                try await dj.command(text: request.text, audio: r?.parts ?? [], ticket: r?.ticket, context: context(request.source)) { [weak self] e in
                     guard let self, !Task.isCancelled else { return }
                     received = true
                     switch e {
@@ -280,24 +320,20 @@ final class AppModel: ObservableObject {
                         self.talk.heard = words
                     case .first(let track, let title):
                         t.answer = Self.ms(sent, Date())
-                        self.answeredAt = Date()
+                        self.answerIsHere(t, music: true)
                         self.firstID = track.id
                         if let title { self.mix = Mix(title: title, summary: "") }
                         self.player.start([track])
                         self.talk.musicStarted()
                     case .result(let a):
-                        guard !a.stale else {
-                            done = true
-                            self.talk.forget()
-                            return
-                        }
+                        done = true
+                        guard !a.stale else { return self.talk.forget() }
                         if t.answer == nil {
                             t.answer = Self.ms(sent, Date())
-                            self.answeredAt = Date()
+                            self.answerIsHere(t, music: a.startsMusic)
                         }
-                        done = true
-                        self.times = t
                         self.apply(a, asked: request.text, spoken: spoken)
+                    case .wait: break       // only for what is sent at a pause
                     }
                 }
                 if done { return }
@@ -313,22 +349,75 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: a head start
+
+    /// What was said until a pause, while the microphone is still open. The answer is kept until it is clear that this was all.
+    private func sendAhead(_ r: Talk.Recording) {
+        dropAhead()
+        let sent = Date()
+        ahead = Task { [weak self] in
+            guard let self else { return }
+            var t = ResponseTimes(listening: Int(r.seconds * 1000), cuts: r.cuts, ahead: true)
+            try? await self.dj.command(audio: r.parts, ticket: r.ticket, ahead: true, context: self.context("mic")) { [weak self] e in
+                guard let self, !Task.isCancelled else { return }
+                switch e {
+                case .heard(let words):
+                    t.heard = Self.ms(sent, Date())
+                    self.talk.aheadHeard(words)
+                case .result(let a) where !a.stale:
+                    t.answer = Self.ms(sent, Date())
+                    self.early = (a, t)
+                    self.talk.aheadReturned(.answer)
+                case .wait: self.talk.aheadReturned(.wait)
+                case .first, .result: break         // the first song is part of the result, too
+                }
+            }
+            // over without a word: it will all be sent again in a moment
+            if !Task.isCancelled { self.talk.aheadReturned(.failed) }
+        }
+    }
+
+    private func dropAhead() {
+        ahead?.cancel()
+        ahead = nil
+        early = nil
+    }
+
+    /// Nothing more was said, so that was the whole request.
+    private func useAhead(_ r: Talk.Recording) {
+        let request = Request(recording: r, source: "mic")
+        guard let e = early else { return send(request) }
+        start(request)
+        answerIsHere(e.times, music: e.answer.startsMusic)
+        apply(e.answer)
+    }
+
+    // MARK: how long it took
+
     private static func ms(_ a: Date, _ b: Date) -> Int { Int((b.timeIntervalSince(a) * 1000).rounded()) }
+
+    private func answerIsHere(_ t: ResponseTimes, music: Bool) {
+        let now = Date()
+        times = t
+        times?.wordToAnswer = lastWord.map { Self.ms($0, now) }
+        if music { answeredAt = now } else { reportTimes() }
+    }
 
     private func soundStarted() {
         guard let at = answeredAt else { return }
+        let now = Date()
         answeredAt = nil
-        times?.sound = Self.ms(at, Date())
-        guard let t = times else { return }
-        var values: [String: Any] = ["what": "request"]
-        values["listening"] = t.listening
-        values["tap_to_send"] = t.tapToSend
-        values["send_to_heard"] = t.heard
-        values["send_to_answer"] = t.answer
-        values["answer_to_sound"] = t.sound
-        dj.metrics(values)
+        times?.sound = Self.ms(at, now)
+        times?.wordToSound = lastWord.map { Self.ms($0, now) }
+        reportTimes()
     }
 
+    private func reportTimes() {
+        guard let t = times else { return }
+        var values = t.report
+        if !talk.microphone.cutsWork { values["cuts_fail"] = 1 }
+        dj.metrics(values)
+    }
     private func fail(_ e: AppError, heard: String?) {
         connection.report(e)
         talk.answered(ok: false)

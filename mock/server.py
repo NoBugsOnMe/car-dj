@@ -201,6 +201,11 @@ def stream(song, offset):
 # -- the DJ ---------------------------------------------------------------------------------------------------------
 
 STATE = {"queue": [], "before": None, "n": 0, "log": []}
+# What happens to a request sent at the first pause (`ahead`): "answer", "wait", "slow" (no answer for 5 s) or "fail".
+# Set with POST /mock {"ahead": "wait"}, which also empties the log.
+MODE = {"ahead": "answer"}
+HEARD = set()           # (ticket, parts): the same recording is only listened to once
+EARLY = {}              # ticket -> how things were before the request was carried out at a pause
 
 
 def track(i, **more):
@@ -350,9 +355,13 @@ class DJ(Base):
     def do_POST(self):
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         u = urlparse(self.path)
+        if u.path == "/mock":
+            MODE.update(json.loads(raw))
+            STATE["log"].clear()
+            return self.send({"ok": True})
         if not self.allowed():
             return None
-        audio = self.headers.get("Content-Type", "").startswith("multipart/")
+        audio = raw.count(b'name="audio"') if self.headers.get("Content-Type", "").startswith("multipart/") else 0
         if audio:
             b = {m[0].decode(): m[1].decode() for m in re.findall(rb'name="(\w+)"\r\n\r\n(.*?)\r\n--', raw, re.S)}
             b["text"] = "play some night drive music"
@@ -379,10 +388,23 @@ class DJ(Base):
             return self.send({"ok": True, "liked": b["liked"]})
         if u.path == "/v1/say":
             return self.send(speech(b.get("text", "")), "audio/wav")
+        if u.path == "/v1/forget":
+            return self.send({"ok": True, "undone": self.take_back(b.get("ticket"))})
         return self.send({"ok": True})
 
+    def take_back(self, ticket):
+        if ticket not in EARLY:
+            return False
+        STATE.update(EARLY.pop(ticket))
+        return True
+
     def answer_words(self, b, audio, streamed):
-        a = understand(b["text"])
+        ticket, mode = b.get("ticket"), MODE["ahead"] if str(b.get("ahead")) == "1" else None
+        self.take_back(ticket)
+        if mode == "fail":
+            return self.send({"detail": "mock"}, code=500)
+        before = {k: STATE[k] for k in ("queue", "before", "n")}
+        a = understand(b["text"]) if mode != "wait" else None
         if not streamed:
             return self.send(a)
         self.send_response(200)
@@ -396,9 +418,17 @@ class DJ(Base):
 
         try:
             if audio:
-                time.sleep(.9)
+                time.sleep(.02 if (ticket, audio) in HEARD else .2 if mode else .9)
+                HEARD.add((ticket, audio))
                 line({"event": "heard", "text": b["text"]})
+            if mode == "wait":
+                return line({"event": "wait"})
+            if audio:
                 a["heard"] = b["text"]
+            if mode:
+                time.sleep(5 if mode == "slow" else .1)
+                EARLY[ticket] = before
+                return line({"event": "result", **a})
             slow = a["replace"] == "now" and not a["long"]
             if slow:
                 time.sleep(1.4 if audio else .3)

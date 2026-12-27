@@ -11,6 +11,8 @@ No addresses, logins or tokens are in this repository; they are entered on the p
 * **Talk.** One tap on the microphone. It stops by itself when you stop talking; tap again to send at once, swipe down to
   cancel, or hold the button while you talk. Requests are recorded with the phone's own microphone, so the music stays on
   Bluetooth A2DP; it is silent while you speak.
+* **Quick answers.** What you have said goes to the DJ at the first short pause, while the microphone stays open. If nothing
+  more follows, the answer is usually there a moment after your last word; if you go on, it is taken back.
 * **Now playing** with large controls, colours taken from the cover, a live visualizer (bars or a wave, tap it), and the
   DJ's answer. Misheard? Tap what you meant, or go back to what was playing.
 * **Mixes and audiobooks** go on where you stopped, with 15 / 30 second jumps and playback speed for spoken word.
@@ -47,6 +49,8 @@ own because it is untested whether every TrollStore version installs apps with e
 
 To try the app in a simulator against the mock server, start `python3 mock/server.py` and enter
 `http://127.0.0.1:8095`, token `mock-token`, and `http://127.0.0.1:4533`, user `listener`, password `secret`.
+`POST /mock {"ahead": "wait"}` changes what the mock DJ does with a request that comes at the first pause, and
+`GET /log` lists what the app has sent.
 
 | Folder | What is in it |
 |---|---|

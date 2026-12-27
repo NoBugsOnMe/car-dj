@@ -34,6 +34,9 @@ final class Connection: ObservableObject {
 
     var isOffline: Bool { if case .offline = state { return true } else { return false } }
 
+    /// Version 2 of the service can take a request back when more is said after a pause.
+    var takesBack: Bool { if case .online(let h) = state { return h.major >= 2 } else { return false } }
+
     var problem: AppError? { if case .offline(let e) = state { return e } else { return nil } }
 
     private func pathChanged(up: Bool, metered: Bool) {

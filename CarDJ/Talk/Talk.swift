@@ -16,6 +16,18 @@ final class Talk: ObservableObject {
         case working
     }
 
+    enum Music { case silent, low, normal }
+
+    /// What was said. In several parts when it was cut at pauses; the DJ puts them together again.
+    struct Recording {
+        var parts: [Data]
+        /// The same for everything that is sent about one spoken request.
+        var ticket: String
+        var seconds: Double
+        var cuts = 0
+        var lastWord: Date?
+    }
+
     @Published private(set) var phase = Phase.idle
     /// You have started to speak.
     @Published private(set) var speaking = false
@@ -28,35 +40,61 @@ final class Talk: ObservableObject {
 
     let meter = MicMeter()
 
-    enum Music { case silent, low, normal }
-
     /// How loud the music should be: silent while you speak, low while the DJ thinks, then normal again.
     var onMusic: ((Music) -> Void)?
-    /// The recording and how long it took.
-    var onRecording: ((Data, Double) -> Void)?
+    /// You have finished: the whole recording.
+    var onRecording: ((Recording) -> Void)?
+    /// Whether the DJ can take a request back when you go on speaking after it was sent at a pause.
+    var maySendAhead: () -> Bool = { false }
+    /// A short pause: probably the whole recording. What comes back is reported with `aheadHeard` and `aheadReturned`.
+    var onAhead: ((Recording) -> Void)?
+    /// You went on speaking, so that answer is of no use.
+    var onAheadDropped: (() -> Void)?
+    /// It was the whole request: use its answer.
+    var onAheadUsed: ((Recording) -> Void)?
+    /// Called off after the DJ had been sent something.
+    var onForget: ((String) -> Void)?
     var onProblem: ((String) -> Void)?
     /// Cancelled while the DJ was still working on it.
     var onCancel: (() -> Void)?
 
     let microphone: Microphone
     private let settings: Settings
+    private let clockwork: Bool
     private let tones = Tones()
     private var detector = EndOfSpeech()
+    private var headStart = HeadStart()
+    private var parts: [Data] = []
+    private var ticket = ""
+    private var seenPauses = 0
+    private var ended = false
+    /// The microphone is off, and the answer to what was sent at the pause is due.
+    private var awaitingAnswer = false
+    /// The words of what was sent at the pause.
+    private var aheadWords: String?
     private var timer: Timer?
     private var asking = false
 
-    init(settings: Settings) {
+    /// `microphone`, `clockwork`: for the tests, which bring their own microphone and call `tick` themselves.
+    init(settings: Settings, microphone: Microphone? = nil, clockwork: Bool = true) {
         self.settings = settings
+        self.clockwork = clockwork
+        if let microphone {
+            self.microphone = microphone
+            return
+        }
         #if DEBUG
-        microphone = AppEnvironment.overrides["CARDJ_FAKE_MIC"] == "1" ? ScriptedMicrophone() : PhoneMicrophone()
-        #else
-        microphone = PhoneMicrophone()
+        if AppEnvironment.overrides["CARDJ_FAKE_MIC"] == "1" {
+            self.microphone = ScriptedMicrophone()
+            return
+        }
         #endif
+        self.microphone = PhoneMicrophone()
     }
 
     var isListening: Bool { phase == .listening }
 
-    // MARK: start and end
+    // MARK: start
 
     func begin() {
         guard phase != .listening, !asking else { return }
@@ -91,10 +129,20 @@ final class Talk: ObservableObject {
         case .normal: detector = EndOfSpeech(.normal)
         case .long: detector = EndOfSpeech(.long)
         }
+        if !settings.autoStop { detector.leaveTheEndToYou() }
+        headStart = HeadStart()
+        parts = []
+        ticket = UUID().uuidString
+        seenPauses = 0
+        ended = false
+        awaitingAnswer = false
+        aheadWords = nil
         heard = nil
         speaking = false
         phase = .listening
         showing = true
+        guard clockwork else { return }
+        timer?.invalidate()
         let t = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -102,64 +150,154 @@ final class Talk: ObservableObject {
         timer = t
     }
 
-    private func tick() {
-        guard phase == .listening else { return }
-        let state = detector.feed(microphone.level(), at: microphone.time)
+    // MARK: listening, twenty times a second
+
+    func tick() {
+        guard phase == .listening || awaitingAnswer else {
+            timer?.invalidate()
+            timer = nil
+            return
+        }
+        if phase == .listening { listen() }
+        if phase == .listening || awaitingAnswer { goOn() }
+    }
+
+    private func listen() {
+        let now = microphone.time
+        let state = detector.feed(microphone.level(), at: now)
         meter.strength = detector.strength
         if speaking != (state == .speaking) { speaking = state == .speaking }
-        if microphone.time >= detector.rule.limit { return finish() }
+        if now >= detector.rule.limit { ended = true }
         guard settings.autoStop && !holding else { return }
+        if headStart.call != .none && saidMore {
+            headStart.spokeAgain()
+            onAheadDropped?()
+        }
+        if detector.pauses > seenPauses {
+            seenPauses = detector.pauses
+            if maySendAhead(), headStart.mayCut, let part = microphone.cut() {
+                parts.append(part)
+                headStart.sent(at: now)
+                aheadWords = nil
+                onAhead?(recording)
+            }
+        }
         switch state {
-        case .finished: finish()
+        case .finished: ended = true
         case .silence: cancel(because: "I didn't hear anything.")
         default: break
         }
     }
 
-    /// Send what was said so far.
-    func finish() {
-        guard phase == .listening else { return }
-        let seconds = microphone.time
-        end()
-        guard let data = microphone.finish() else {
-            phase = .idle
-            showing = false
-            onMusic?(.normal)
+    private func goOn() {
+        let silence = detector.began == nil ? 0 : microphone.time - detector.lastVoice
+        switch headStart.next(silence: silence, ended: ended, now: microphone.time) {
+        case .listen: break
+        case .useAnswer: useAnswer()
+        case .waitForAnswer: if phase == .listening { waitForAnswer() }
+        case .sendAll: sendAll()
+        }
+    }
+
+    /// Something was said after the last cut.
+    private var saidMore: Bool { detector.lastVoice > headStart.cutAt }
+
+    /// The DJ has understood what was sent at the last pause.
+    func aheadHeard(_ words: String) {
+        guard headStart.call == .out else { return }
+        aheadWords = words
+        if awaitingAnswer { heard = words }
+    }
+
+    /// What came of it.
+    func aheadReturned(_ c: HeadStart.Call) {
+        guard headStart.call == .out else { return }
+        headStart.returned(c)
+        if c == .wait {
+            detector.expectMore(pause: HeadStart.longPause)
+            heard = aheadWords
+        }
+        if awaitingAnswer { goOn() }
+    }
+
+    private var recording: Recording {
+        let lastWord = detector.began == nil ? nil : Date().addingTimeInterval(detector.lastVoice - microphone.time)
+        return Recording(parts: parts, ticket: ticket, seconds: microphone.time, cuts: headStart.cuts, lastWord: lastWord)
+    }
+
+    // MARK: the end
+
+    private func useAnswer() {
+        let r = recording
+        if phase == .listening { microphone.cancel() }
+        stopped(quietly: true)
+        onAheadUsed?(r)
+    }
+
+    private func waitForAnswer() {
+        // nothing was said since the cut, so there is nothing new to keep
+        microphone.cancel()
+        stopped()
+        heard = aheadWords
+        awaitingAnswer = true
+    }
+
+    /// `withRest`: what came after the last cut belongs to it, even if it didn't look like speech.
+    private func sendAll(withRest: Bool = false) {
+        if phase == .listening {
+            let rest = microphone.finish()
+            if let rest, parts.isEmpty || withRest || saidMore { parts.append(rest) }
+        }
+        let r = recording
+        guard !r.parts.isEmpty, r.seconds >= 0.5 else {
+            settle()
             onProblem?("That was too short to understand.")
             return
         }
+        stopped()
+        onRecording?(r)
+    }
+
+    /// The microphone is off; the DJ has the word. `quietly`: its answer is there already and says enough.
+    private func stopped(quietly: Bool = false) {
+        let wasListening = phase == .listening
+        awaitingAnswer = false
+        meter.strength = 0
+        holding = false
+        speaking = false
+        phase = .working
+        guard wasListening, !quietly else { return }
         onMusic?(.low)
         if settings.sounds { tones.play(.done) }
         Haptics.tap(settings)
-        phase = .working
-        onRecording?(data, seconds)
+    }
+
+    /// Send what was said so far, now.
+    func finish() {
+        guard phase == .listening else { return }
+        if headStart.call == .none || saidMore || microphone.time - headStart.cutAt > 0.5 {
+            sendAll(withRest: true)
+        } else {
+            // all of it was sent a moment ago
+            ended = true
+            goOn()
+        }
     }
 
     func cancel(because reason: String? = nil) {
-        showing = false
-        guard phase == .listening else {
-            if phase == .working {
-                forget()
-                onCancel?()
-            }
+        guard phase != .idle else {
+            showing = false
             return
         }
-        end()
-        microphone.cancel()
-        phase = .idle
-        onMusic?(.normal)
+        let sent = phase == .working || headStart.cuts > 0 ? ticket : "", wasWorking = phase == .working
+        if phase == .listening { microphone.cancel() }
+        settle()
+        if wasWorking { onCancel?() }
+        if !sent.isEmpty { onForget?(sent) }
         if let reason {
             Haptics.problem(settings)
             onProblem?(reason)
         }
-    }
-
-    private func end() {
-        timer?.invalidate()
-        timer = nil
-        meter.strength = 0
-        holding = false
-        speaking = false
     }
 
     /// A first song plays while the DJ is still working on the rest: out of the way.
@@ -171,17 +309,28 @@ final class Talk: ObservableObject {
     /// The DJ has answered (or failed).
     func answered(ok: Bool) {
         guard phase != .listening else { return }
-        phase = .idle
-        showing = false
-        heard = nil
-        onMusic?(.normal)
-        if UIApplication.shared.applicationState == .active { microphone.prepare() }      // ready for the next one
+        settle()
         if ok { Haptics.done(settings) } else { failed() }
+        // ready for the next request, once the music has started
+        Task {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if self.phase == .idle, UIApplication.shared.applicationState == .active { self.microphone.prepare() }
+        }
     }
 
     /// Nothing came of it, and there is nothing to say about that.
     func forget() {
-        guard phase == .working else { return }
+        if phase == .working { settle() }
+    }
+
+    /// Back to the beginning.
+    private func settle() {
+        awaitingAnswer = false
+        headStart = HeadStart()
+        ticket = ""
+        meter.strength = 0
+        holding = false
+        speaking = false
         phase = .idle
         showing = false
         heard = nil
@@ -193,8 +342,10 @@ final class Talk: ObservableObject {
         if settings.sounds { tones.play(.problem) }
     }
 
-    /// Text requests show the same "working" state.
+    /// Text requests show the same "working" state. They may come from outside (Siri, a link) while the microphone is open.
     func beginWorking(on text: String?) {
+        if phase == .listening { microphone.cancel() }
+        settle()
         heard = text
         phase = .working
     }
@@ -212,7 +363,9 @@ final class Talk: ObservableObject {
         let at = pressedAt
         Task {
             try? await Task.sleep(nanoseconds: 450_000_000)
-            if self.pressedAt == at, at != nil, self.phase == .listening { self.holding = true }
+            guard self.pressedAt == at, at != nil, self.phase == .listening else { return }
+            self.holding = true
+            self.detector.leaveTheEndToYou()
         }
     }
 

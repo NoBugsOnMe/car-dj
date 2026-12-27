@@ -280,6 +280,8 @@ struct Answer: Equatable, Decodable {
         return ids.map { known[$0] ?? Track(id: $0) }
     }
 
+    var startsMusic: Bool { replace == .now && !ids.isEmpty }
+
     /// A question was answered: spoken even when only new mixes are announced.
     var isReply: Bool { ["info", "now_playing", "none", "save"].contains(intent) }
 }
@@ -463,6 +465,9 @@ struct Health: Decodable, Equatable {
     var tracks: Int
     var version: String?
     var counts: [String: Int]
+
+    /// "2.0" -> 2; version 1 didn't say.
+    var major: Int { Int(version?.prefix { $0.isNumber } ?? "") ?? 1 }
 
     enum CodingKeys: String, CodingKey { case ok, tracks, version, counts }
 

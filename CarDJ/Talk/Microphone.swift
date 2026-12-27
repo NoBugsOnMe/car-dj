@@ -6,11 +6,16 @@ protocol Microphone: AnyObject {
     /// Makes everything ready, so that `start` starts at once.
     func prepare()
     func start() throws
-    /// Seconds recorded so far.
+    /// Seconds since `start`; goes on after the end.
     var time: Double { get }
     /// Average power now, in dBFS.
     func level() -> Float
-    /// Ends the recording and returns it (m4a); nil when there is nothing worth sending.
+    /// What was recorded so far (since the last cut), as a complete m4a; recording goes on without a gap.
+    /// nil: not possible right now, and nothing has changed.
+    func cut() -> Data?
+    /// False once a cut has been followed by dead silence: then there are no more cuts on this phone.
+    var cutsWork: Bool { get }
+    /// Ends the recording and returns what came after the last cut.
     func finish() -> Data?
     func cancel()
     /// The audio system or the route changed: what was prepared is no longer good.
@@ -21,8 +26,14 @@ protocol Microphone: AnyObject {
 @MainActor
 final class PhoneMicrophone: Microphone {
     private var recorder: AVAudioRecorder?
-    private var began = Date()
-    private let file = FileManager.default.temporaryDirectory.appendingPathComponent("request.m4a")
+    /// Ready to take over: a recording can only be read once its recorder has stopped, so at a cut the next one starts first.
+    private var spare: AVAudioRecorder?
+    private var began = ProcessInfo.processInfo.systemUptime
+    private var number = 0
+    /// The level at a cut, and when that was: the next recorder needs a moment before it measures anything.
+    private var held: Float = -90
+    private var cutAt = -1.0
+    private(set) var cutsWork = true
 
     func prepare() {
         guard recorder == nil, AVAudioSession.sharedInstance().recordPermission == .granted else { return }
@@ -30,6 +41,8 @@ final class PhoneMicrophone: Microphone {
     }
 
     private func make() throws -> AVAudioRecorder {
+        number = (number + 1) % 4
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("request-\(number).m4a")
         let format: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16000,
                                      AVNumberOfChannelsKey: 1, AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue]
         let r = try AVAudioRecorder(url: file, settings: format)
@@ -52,33 +65,66 @@ final class PhoneMicrophone: Microphone {
                 throw AppError.server("The microphone isn't available right now. Is another app using it?")
             }
         }
-        began = Date()
+        began = ProcessInfo.processInfo.systemUptime
+        cutAt = -1
+        prepareSpare()
     }
 
-    var time: Double { recorder?.isRecording == true ? recorder?.currentTime ?? 0 : Date().timeIntervalSince(began) }
+    private func prepareSpare() {
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard let self, self.spare == nil, self.recorder?.isRecording == true else { return }
+            self.spare = try? self.make()
+        }
+    }
+
+    var time: Double { ProcessInfo.processInfo.systemUptime - began }
 
     func level() -> Float {
         guard let r = recorder, r.isRecording else { return -90 }
         r.updateMeters()
-        return r.averagePower(forChannel: 0)
+        let level = r.averagePower(forChannel: 0)
+        let sinceCut = cutAt < 0 ? 9 : time - cutAt
+        // without this, a dip here would look like a quieter car, and the next bit of road noise like speech
+        if sinceCut < 0.15 || (sinceCut < 0.4 && level < -75) { return held }
+        // no room is that quiet: the second recorder runs, but hears nothing
+        if sinceCut < 0.6 && level < -100 { cutsWork = false }
+        held = level
+        return level
     }
 
+    func cut() -> Data? {
+        guard cutsWork, let old = recorder, old.isRecording, let next = spare else { return nil }
+        spare = nil
+        guard next.record() else { return nil }         // the first one just goes on
+        old.stop()
+        recorder = next
+        cutAt = time
+        prepareSpare()
+        return read(old)
+    }
+
+    private func read(_ r: AVAudioRecorder) -> Data? { (try? Data(contentsOf: r.url)).map(M4A.slim) }
+
     func finish() -> Data? {
-        recorder?.stop()
+        guard let r = recorder else { return nil }
+        r.stop()
         recorder = nil
-        guard let data = try? Data(contentsOf: file), data.count > 2000 else { return nil }
-        return data
+        spare = nil
+        return read(r)
     }
 
     func cancel() {
         recorder?.stop()
         recorder?.deleteRecording()
         recorder = nil
+        spare = nil
     }
 
     func discard() {
         guard recorder?.isRecording != true else { return }
         recorder = nil
+        spare = nil
     }
 }
 
@@ -98,7 +144,9 @@ final class ScriptedMicrophone: Microphone {
         return -24 + 7 * Float(sin(t * 13)) + Float.random(in: -3...3)
     }
 
-    func finish() -> Data? { Data(repeating: 7, count: 6000) }
+    let cutsWork = true
+    func cut() -> Data? { Data(repeating: 7, count: 6000) }
+    func finish() -> Data? { Data(repeating: 8, count: 6000) }
     func cancel() {}
     func discard() {}
 }

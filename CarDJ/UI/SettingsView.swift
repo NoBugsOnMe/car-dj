@@ -159,6 +159,7 @@ struct SettingsView: View {
         if let h = t.heard { parts.append("understood \(s(h))") }
         if let a = t.answer { parts.append("answer \(s(a))") }
         if let x = t.sound { parts.append("sound \(s((t.answer ?? 0) + x))") }
+        if let x = t.wordToSound ?? t.wordToAnswer { parts.append("\(s(x)) after your last word") }
         return parts.isEmpty ? "–" : parts.joined(separator: ", ")
     }
 }

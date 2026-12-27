@@ -30,10 +30,14 @@ struct EndOfSpeech {
         static let long = Rule(pause: 1.4, afterLittle: 1.7, giveUp: 8)
     }
 
-    let rule: Rule
+    private(set) var rule: Rule
     private(set) var state = State.waiting
-    /// When speech began.
+    /// When speech began, and the last moment there was any.
     private(set) var began: Double?
+    private(set) var lastVoice = 0.0
+    /// Short pauses so far, each counted once: 0.35 s of silence after at least 0.3 s of speech. Usually the sentence is over.
+    private(set) var pauses = 0
+    static let shortPause = 0.35
     /// 0...1 for the animation: how far the voice is above the background.
     private(set) var strength = 0.0
 
@@ -41,13 +45,26 @@ struct EndOfSpeech {
     private var levels: [Double] = []
     private var smooth: [Double] = []
     private var lastTime = 0.0
-    private var lastVoice = 0.0
+    private var inPause = false
     private var loud = -60.0
     private var onset = 0.0
     private var above = 0.0
     private var voiced = 0.0
 
     init(_ rule: Rule = .normal) { self.rule = rule }
+
+    /// Leave more time from now on.
+    mutating func expectMore(pause: Double) {
+        rule.pause = max(rule.pause, pause)
+        rule.afterLittle = max(rule.afterLittle, pause)
+    }
+
+    /// You say when it's over (the button is held, or the automatic end is off): only the time limit is left.
+    mutating func leaveTheEndToYou() {
+        rule.pause = .infinity
+        rule.afterLittle = .infinity
+        rule.giveUp = .infinity
+    }
 
     /// `t`: seconds since recording began.
     @discardableResult
@@ -93,6 +110,10 @@ struct EndOfSpeech {
         if above > 0.09 {
             lastVoice = t
             voiced += dt
+            inPause = false
+        } else if !inPause && voiced >= 0.3 && t - lastVoice >= Self.shortPause {
+            inPause = true
+            pauses += 1
         }
         // a click, or the end of the music: not speech after all
         if voiced < 0.25 && t - lastVoice >= 0.4 {

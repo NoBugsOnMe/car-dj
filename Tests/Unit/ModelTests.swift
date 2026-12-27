@@ -113,17 +113,34 @@ final class ModelTests: XCTestCase {
         XCTAssertNil(title)
         guard case .result(let a)? = try DJClient.event(#"{"event": "result", "ids": ["a"], "replace": "now"}"#) else { return XCTFail("result") }
         XCTAssertEqual(a.ids, ["a"])
+        guard case .wait? = try DJClient.event(#"{"event": "wait"}"#) else { return XCTFail("wait") }
         XCTAssertNil(try DJClient.event("half a li"))
         XCTAssertNil(try DJClient.event(#"{"event": "something new"}"#))
         XCTAssertThrowsError(try DJClient.event(#"{"event": "error", "summary": "no"}"#)) { XCTAssertEqual($0 as? AppError, .server("no")) }
     }
 
     func testMultipart() {
-        let m = DJClient.multipart(fields: ["session": "s1", "source": "mic"], audio: Data([1, 2, 3]))
+        let m = DJClient.multipart(fields: ["session": "s1", "source": "mic"], audio: [Data("one".utf8), Data("two".utf8)])
         let text = String(decoding: m.body, as: UTF8.self)
         XCTAssertTrue(text.hasPrefix("--\(m.boundary)\r\nContent-Disposition: form-data; name=\"session\"\r\n\r\ns1\r\n"))
-        XCTAssertTrue(text.contains("name=\"audio\"; filename=\"request.m4a\"\r\nContent-Type: audio/mp4\r\n\r\n"))
+        for (i, words) in ["one", "two"].enumerated() {
+            XCTAssertTrue(text.contains("name=\"audio\"; filename=\"request-\(i + 1).m4a\"\r\nContent-Type: audio/mp4\r\n\r\n\(words)\r\n--\(m.boundary)"))
+        }
         XCTAssertTrue(text.hasSuffix("\r\n--\(m.boundary)--\r\n"))
+    }
+
+    func testHealth() throws {
+        XCTAssertEqual(try decode(Health.self, #"{"ok": true, "tracks": 5, "version": "2.0"}"#).major, 2)
+        XCTAssertEqual(try decode(Health.self, #"{"ok": true, "tracks": 5}"#).major, 1)
+    }
+
+    func testReportedTimes() {
+        var t = ResponseTimes(listening: 2500, cuts: 1, ahead: true)
+        t.wordToAnswer = 640
+        XCTAssertEqual(t.report["last_word_to_answer"] as? Int, 640)
+        XCTAssertEqual(t.report["ahead"] as? Int, 1)
+        XCTAssertFalse(t.report.keys.contains("tap_to_send"), "what wasn't measured is left out")
+        XCTAssertTrue(JSONSerialization.isValidJSONObject(t.report))
     }
 
     func testErrorsInWords() {

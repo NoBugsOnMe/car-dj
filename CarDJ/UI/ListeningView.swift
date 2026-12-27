@@ -56,8 +56,8 @@ struct ListeningView: View {
     }
 
     private var title: String {
+        if let h = talk.heard, !h.isEmpty { return talk.isListening ? "“\(h) …”" : "“\(h)”" }
         if talk.isListening { return talk.speaking ? "I'm listening" : "What would you like to hear?" }
-        if let h = talk.heard, !h.isEmpty { return "“\(h)”" }
         return "Got it"
     }
 

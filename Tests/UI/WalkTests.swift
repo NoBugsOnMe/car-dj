@@ -14,13 +14,36 @@ final class WalkTests: XCTestCase {
         app?.terminate()
     }
 
-    private func start(_ extra: [String: String] = [:], arguments: [String] = []) {
+    /// `atPause`: what the mock DJ does with a request that comes at the first pause ("answer", "wait", "slow", "fail").
+    private func start(_ extra: [String: String] = [:], arguments: [String] = [], atPause: String = "answer") {
+        var r = URLRequest(url: URL(string: "http://127.0.0.1:8095/mock")!)
+        r.httpMethod = "POST"
+        r.httpBody = Data(#"{"ahead": "\#(atPause)"}"#.utf8)
+        XCTAssertNotNil(fetch(r), "the mock server isn't there")
         app = XCUIApplication()
         app.launchEnvironment = ["CARDJ_DJ_URL": "http://127.0.0.1:8095", "CARDJ_ND_URL": "http://127.0.0.1:4533", "CARDJ_USER": "listener",
                                  "CARDJ_PASSWORD": "secret", "CARDJ_TOKEN": "mock-token", "CARDJ_FAKE_MIC": "1", "CARDJ_RESET": "1"]
             .merging(extra) { _, new in new }
         app.launchArguments = arguments
         app.launch()
+    }
+
+    private func fetch(_ r: URLRequest) -> Data? {
+        var out: Data?
+        let done = expectation(description: "mock server")
+        URLSession.shared.dataTask(with: r) { data, _, _ in
+            out = data
+            done.fulfill()
+        }.resume()
+        wait(for: [done], timeout: 10)
+        return out
+    }
+
+    /// What the app has sent to the DJ since it started: (path, fields).
+    private func log(_ path: String) -> [[String: Any]] {
+        guard let data = fetch(URLRequest(url: URL(string: "http://127.0.0.1:8095/log")!)),
+              let all = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return [] }
+        return all.filter { $0["path"] as? String == path }.compactMap { ($0["body"] as? [String: Any])?.merging(["parts": $0["audio"] ?? 0]) { a, _ in a } }
     }
 
     private func photo(_ name: String) {
@@ -62,7 +85,7 @@ final class WalkTests: XCTestCase {
     // MARK: the tests
 
     func test1TalkAndListen() {
-        start()
+        start(atPause: "wait")
         guard wait(mic, 20, "microphone") else { return }
         pause(2)
         photo("01-welcome")
@@ -78,6 +101,11 @@ final class WalkTests: XCTestCase {
         wait(app.buttons["Neon Harbour"].firstMatch, 12, "choices")
         pause(1)
         photo("05-answer")
+        let calls = log("/v1/command")
+        XCTAssertEqual(calls.count, 2, "at the pause, and when it was clear that this was all")
+        XCTAssertEqual(calls.first?["ahead"] as? String, "1")
+        XCTAssertNil(calls.last?["ahead"])
+        XCTAssertEqual(calls.first?["ticket"] as? String, calls.last?["ticket"] as? String)
 
         // the music really moves
         wait(position, 5, "position")
@@ -244,6 +272,13 @@ final class WalkTests: XCTestCase {
         wait(app.buttons["Neon Harbour"].firstMatch, 14, "choices")
         pause(1)
         photo("72-landscape-answer")
+        // the answer to what was sent at the first pause was used
+        XCTAssertEqual(log("/v1/command").count, 1)
+        pause(1.5)
+        let times = log("/v1/metrics").last ?? [:]
+        XCTAssertEqual(times["ahead"] as? Int, 1, "\(times)")
+        XCTAssertLessThan(times["last_word_to_answer"] as? Int ?? 9999, 1500, "\(times)")
+        print("times of a spoken request: \(times)")
         app.buttons["Close"].firstMatch.tap()
         pause(1)
         photo("73-landscape-now-playing")
