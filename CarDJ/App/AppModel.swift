@@ -99,14 +99,17 @@ final class AppModel: ObservableObject {
         player.onDislike = { [weak self] t in self?.dislike(t) }
         player.onTalk = { [weak self] in self?.talk.toggle() }
 
-        talk.onQuiet = { [weak self] quiet in
+        talk.onMusic = { [weak self] level in
             guard let self else { return }
-            if quiet {
+            switch level {
+            case .silent:
                 self.working?.cancel()          // a new request replaces the one being worked on
                 self.speaker.stop()
                 self.dj.warm()
+                self.player.duck(to: 0, over: 0)
+            case .low: self.player.duck(to: 0.35, over: 0.3)
+            case .normal: self.player.duck(to: 1, over: 0.3)
             }
-            self.player.duck(to: quiet ? 0 : 1, over: quiet ? 0 : 0.25)
         }
         talk.onRecording = { [weak self] data, seconds in
             self?.send(Request(audio: data, source: "mic", listening: seconds))

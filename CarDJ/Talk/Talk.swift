@@ -28,8 +28,10 @@ final class Talk: ObservableObject {
 
     let meter = MicMeter()
 
-    /// Music silent, DJ voice off (true), or back to normal (false).
-    var onQuiet: ((Bool) -> Void)?
+    enum Music { case silent, low, normal }
+
+    /// How loud the music should be: silent while you speak, low while the DJ thinks, then normal again.
+    var onMusic: ((Music) -> Void)?
     /// The recording and how long it took.
     var onRecording: ((Data, Double) -> Void)?
     var onProblem: ((String) -> Void)?
@@ -73,11 +75,11 @@ final class Talk: ObservableObject {
             return
         }
         // the microphone hears the car's speakers: silence first
-        onQuiet?(true)
+        onMusic?(.silent)
         do {
             try microphone.start()
         } catch {
-            onQuiet?(false)
+            onMusic?(.normal)
             failed()            // to be heard, too: this may have been the steering wheel
             onProblem?(error.localizedDescription)
             return
@@ -122,11 +124,11 @@ final class Talk: ObservableObject {
         guard let data = microphone.finish() else {
             phase = .idle
             showing = false
-            onQuiet?(false)
+            onMusic?(.normal)
             onProblem?("That was too short to understand.")
             return
         }
-        onQuiet?(false)
+        onMusic?(.low)
         if settings.sounds { tones.play(.done) }
         Haptics.tap(settings)
         phase = .working
@@ -145,7 +147,7 @@ final class Talk: ObservableObject {
         end()
         microphone.cancel()
         phase = .idle
-        onQuiet?(false)
+        onMusic?(.normal)
         if let reason {
             Haptics.problem(settings)
             onProblem?(reason)
@@ -161,7 +163,10 @@ final class Talk: ObservableObject {
     }
 
     /// A first song plays while the DJ is still working on the rest: out of the way.
-    func musicStarted() { showing = false }
+    func musicStarted() {
+        showing = false
+        onMusic?(.normal)
+    }
 
     /// The DJ has answered (or failed).
     func answered(ok: Bool) {
@@ -169,6 +174,7 @@ final class Talk: ObservableObject {
         phase = .idle
         showing = false
         heard = nil
+        onMusic?(.normal)
         if UIApplication.shared.applicationState == .active { microphone.prepare() }      // ready for the next one
         if ok { Haptics.done(settings) } else { failed() }
     }
@@ -179,6 +185,7 @@ final class Talk: ObservableObject {
         phase = .idle
         showing = false
         heard = nil
+        onMusic?(.normal)
     }
 
     func failed() {

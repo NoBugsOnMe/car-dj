@@ -51,12 +51,8 @@ struct LibraryView: View {
                 }
                 ForEach(library.home.shelves.filter { !$0.items.isEmpty }) { shelf in
                     VStack(alignment: .leading, spacing: 12) {
-                        if let kind = Item.Kind(rawValue: shelf.id) {
-                            NavigationLink(value: kind) { SectionTitle(title: shelf.title, more: "All \(shelf.total.formatted())") }
-                                .buttonStyle(PressStyle(scale: 0.98))
-                        } else {
-                            SectionTitle(title: shelf.title)
-                        }
+                        NavigationLink(value: Item.Kind(rawValue: shelf.id)) { SectionTitle(title: shelf.title, more: "All \(shelf.total.formatted())") }
+                            .buttonStyle(PressStyle(scale: 0.98))
                         CardRow(items: shelf.items, wide: false)
                     }
                 }

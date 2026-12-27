@@ -18,7 +18,7 @@ struct ItemView: View {
                 if let d = detail {
                     if !d.albums.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
-                            SectionTitle(title: "Albums")
+                            SectionTitle(title: item.kind.parts)
                             CardRow(items: d.albums, wide: false)
                         }
                     }

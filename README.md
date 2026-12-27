@@ -32,15 +32,18 @@ There is no Xcode project in the repository and no Mac needed: GitHub Actions (`
 project from `project.yml` with XcodeGen, builds it unsigned for iOS 16.4, checks that the binary's minimum OS is 16.4
 and that no newer API is used, and fake-signs it with `ldid` (`entitlements.plist`) for TrollStore.
 
-At the same time the tests run on three simulators, from the smallest to the largest iPhone:
+At the same time the tests run on three simulated phones, from the smallest to the largest, two of them with iOS 16.4:
 
 * `Tests/Unit`: reading the service's answers, the queue, the end-of-speech rule, loudness, offline songs, colours.
 * `Tests/UI`: a walk through every screen, upright, sideways and with very large text, against `mock/server.py`: a stand-in
   for the computer at home with invented artists, generated covers and generated music. The pictures are the artifacts
   `screenshots …` of each run.
 
-A push to `main` publishes the build as the release **latest** once everything has passed. The branch `next` builds and tests
-the same way and publishes nothing; its app is the artifact `CarDJ-ipa`.
+Changes go to the branch `next` first. It builds and tests everything and publishes nothing; its app is the artifact
+`CarDJ-ipa`. A push to `main` runs the same and publishes the build as the release **latest**.
+
+`CarDJ-widget-ipa` is the same app with a microphone for the lock screen and home screen (`Widget/`). It is a package of its
+own because it is untested whether every TrollStore version installs apps with extensions; the normal package has none.
 
 To try the app in a simulator against the mock server, start `python3 mock/server.py` and enter
 `http://127.0.0.1:8095`, token `mock-token`, and `http://127.0.0.1:4533`, user `listener`, password `secret`.

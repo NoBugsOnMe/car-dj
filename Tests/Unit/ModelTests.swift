@@ -59,7 +59,8 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(a.replace, .nothing)
         XCTAssertEqual(a.tracks.count, 1)
         XCTAssertEqual(a.tracks[0].duration, 0)
-        XCTAssertEqual(a.choices.map(\.key), ["y"])
+        XCTAssertEqual(a.choices.map(\.key), ["x", "y"], "an unknown kind is still something to play")
+        XCTAssertEqual(a.choices[0].kind.rawValue, "hologram")
         XCTAssertNil(a.action)
         XCTAssertFalse(a.undo)
     }

@@ -78,8 +78,24 @@ struct Track: Identifiable, Equatable, Hashable, Codable {
 
 /// Anything that can be played as a whole.
 struct Item: Identifiable, Equatable, Hashable, Codable {
-    enum Kind: String, Codable, CaseIterable {
-        case artist, album, mix, spoken, station, playlist, recording, genre
+    /// An open list: the DJ may know kinds this app doesn't. Those are shown and played like all the others.
+    struct Kind: RawRepresentable, Hashable, Codable {
+        let rawValue: String
+
+        init(rawValue: String) { self.rawValue = rawValue }
+        init(from decoder: Decoder) throws { rawValue = try decoder.singleValueContainer().decode(String.self) }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.singleValueContainer()
+            try c.encode(rawValue)
+        }
+
+        static let artist = Kind(rawValue: "artist"), album = Kind(rawValue: "album"), mix = Kind(rawValue: "mix")
+        static let spoken = Kind(rawValue: "spoken"), station = Kind(rawValue: "station"), playlist = Kind(rawValue: "playlist")
+        static let recording = Kind(rawValue: "recording"), genre = Kind(rawValue: "genre"), song = Kind(rawValue: "song")
+        /// A song inside a mix, a series of mixes, who made them, who speaks.
+        static let mixsong = Kind(rawValue: "mixsong"), series = Kind(rawValue: "series"), dj = Kind(rawValue: "dj")
+        static let speaker = Kind(rawValue: "speaker")
 
         var plural: String {
             switch self {
@@ -91,6 +107,11 @@ struct Item: Identifiable, Equatable, Hashable, Codable {
             case .playlist: return "Playlists"
             case .recording: return "Recordings"
             case .genre: return "Genres"
+            case .song, .mixsong: return "Songs"
+            case .series: return "Series"
+            case .dj: return "DJs"
+            case .speaker: return "Speakers"
+            default: return rawValue.capitalized
             }
         }
 
@@ -98,16 +119,28 @@ struct Item: Identifiable, Equatable, Hashable, Codable {
             switch self {
             case .artist: return "person.fill"
             case .album: return "square.stack.fill"
-            case .mix: return "record.circle"
+            case .mix, .mixsong: return "record.circle"
             case .spoken: return "book.fill"
             case .station: return "antenna.radiowaves.left.and.right"
             case .playlist: return "music.note.list"
             case .recording: return "waveform"
             case .genre: return "guitars.fill"
+            case .series: return "square.stack.3d.up.fill"
+            case .dj: return "headphones"
+            case .speaker: return "person.wave.2.fill"
+            default: return "music.note"
+            }
+        }
+
+        /// What the things inside it are called.
+        var parts: String {
+            switch self {
+            case .artist: return "Albums"
+            case .series, .dj: return "Mixes"
+            default: return "In here"
             }
         }
     }
-
     var kind: Kind
     var key: String
     var title: String

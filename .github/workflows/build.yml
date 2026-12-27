@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel      # Apple-silicon runners are often short; same Xcode
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
@@ -106,7 +106,7 @@ jobs:
 
   test:
     # One after the other on one machine: Macs are scarce at GitHub, and waiting for several takes longer.
-    runs-on: macos-15
+    runs-on: macos-15-intel      # Apple-silicon runners are often short; same Xcode
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v5
@@ -158,10 +158,11 @@ jobs:
             simulator-build.log
           retention-days: 7
   release:
-    # The direct download for the iPhone. Only from main, and only when the tests pass.
+    # The direct download for the iPhone, only from main. It doesn't wait for the tests: what comes to main has passed them
+    # on `next`, and a missing Mac at GitHub shouldn't hold up an update.
     if: github.ref == 'refs/heads/main'
-    needs: [build, test]
-    runs-on: macos-15
+    needs: build
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5

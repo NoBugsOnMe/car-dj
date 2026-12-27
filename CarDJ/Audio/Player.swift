@@ -400,8 +400,10 @@ final class Player: ObservableObject {
             offset = 0
             local = true
         } else {
-            // Navidrome cuts the beginning off for us; the last bit is skipped here
-            offset = begin >= 3 ? begin.rounded(.down) : 0
+            // In the middle: Navidrome cuts off what comes before, in whole seconds. The DJ asks Navidrome for the same stream
+            // when it picks a song, so the conversion is already under way; that only helps if nothing differs, so the
+            // silence at the beginning is skipped here instead.
+            offset = position != nil && begin >= 1 ? begin.rounded(.down) : 0
             let kbps = connection.metered ? settings.cellularQuality : 256
             guard let url = subsonic.streamURL(t.id, kbps: kbps, offset: offset) else { return nil }
             // the stream is plain AAC without a file extension: tell AVFoundation the type
@@ -415,7 +417,7 @@ final class Player: ObservableObject {
             item.forwardPlaybackEndTime = CMTime(seconds: end + 0.2 - offset, preferredTimescale: 600)
         }
         let id = ObjectIdentifier(item)
-        let l = Loaded(item: item, entry: entry.id, offset: offset, local: local, seek: begin - offset > 0.25 ? begin - offset : 0)
+        let l = Loaded(item: item, entry: entry.id, offset: offset, local: local, seek: offset == 0 && begin > 0.25 ? begin : 0)
         loaded[id] = l
         itemWatch[id] = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             Task { @MainActor in self?.itemStatusChanged(item) }
