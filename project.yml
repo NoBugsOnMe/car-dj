@@ -29,6 +29,19 @@ targets:
         INFOPLIST_FILE: CarDJ/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: "NO"
+  CarDJWidget:                          # built separately and only put into CarDJ-widget.ipa
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widget
+        excludes: [entitlements.plist]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.cardj.app.widget
+        PRODUCT_NAME: CarDJWidget
+        INFOPLIST_FILE: Widget/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+        SKIP_INSTALL: "YES"
   CarDJTests:
     type: bundle.unit-test
     platform: iOS

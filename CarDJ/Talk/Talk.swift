@@ -168,6 +168,7 @@ final class Talk: ObservableObject {
         phase = .idle
         showing = false
         heard = nil
+        if UIApplication.shared.applicationState == .active { microphone.prepare() }      // ready for the next one
         if ok { Haptics.done(settings) } else { failed() }
     }
 

@@ -770,12 +770,12 @@ final class Player: ObservableObject {
         center.playbackState = isPlaying ? .playing : .paused
     }
 
-    private func updateCommands() {
+    func updateCommands() {
         let c = MPRemoteCommandCenter.shared()
         c.skipForwardCommand.isEnabled = long
         c.skipBackwardCommand.isEnabled = long
-        c.likeCommand.isEnabled = current != nil
-        c.dislikeCommand.isEnabled = !long && current != nil
+        c.likeCommand.isEnabled = settings.lockScreenHeart && current != nil
+        c.dislikeCommand.isEnabled = settings.lockScreenHeart && !long && current != nil
     }
 
     private func updateFeedback() {

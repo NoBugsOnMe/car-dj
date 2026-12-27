@@ -180,7 +180,7 @@ def make_music():
         if not os.path.exists(aac):
             tune(wav, n)
             if shutil.which("afconvert"):
-                subprocess.run(["afconvert", "-f", "adts", "-d", "aac", "-b", "96000", wav, aac], check=True)
+                subprocess.run(["afconvert", "-f", "adts", "-d", "aac@44100", "-b", "96000", wav, aac], check=True)
             elif shutil.which("ffmpeg"):
                 subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", wav, "-c:a", "aac", "-b:a", "96k", "-f", "adts", aac], check=True)
             else:

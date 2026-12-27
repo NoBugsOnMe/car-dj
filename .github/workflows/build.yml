@@ -75,6 +75,28 @@ jobs:
           path: CarDJ.ipa
           retention-days: 30
 
+      # The same app with the lock-screen microphone. A file of its own: should TrollStore not like the extension, the
+      # normal app is not affected.
+      - name: The variant with the widget
+        run: |
+          xcodebuild -project CarDJ.xcodeproj -target CarDJWidget -configuration Release -sdk iphoneos \
+            SYMROOT="$PWD/build" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee widget.log | grep -E 'error:|warning:|BUILD' || true
+          EXT=build/Release-iphoneos/CarDJWidget.appex
+          test "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$EXT/Info.plist")" = "16.4"
+          ldid -SWidget/entitlements.plist "$EXT/CarDJWidget"
+          rm -rf Payload && mkdir -p Payload && cp -R build/Release-iphoneos/CarDJ.app Payload/
+          mkdir -p Payload/CarDJ.app/PlugIns && cp -R "$EXT" Payload/CarDJ.app/PlugIns/
+          ldid -e Payload/CarDJ.app/PlugIns/CarDJWidget.appex/CarDJWidget
+          zip -qry CarDJ-widget.ipa Payload
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: CarDJ-widget-ipa
+          path: CarDJ-widget.ipa
+          retention-days: 30
+
       - uses: actions/upload-artifact@v5
         if: always()
         with:
@@ -83,13 +105,17 @@ jobs:
           retention-days: 7
 
   test:
-    name: Test (${{ matrix.device }})
+    # iOS 16.4 is what the phone runs (16.5.1); the runner only comes with newer simulators, so it is downloaded (2 min).
+    name: Test (${{ matrix.device }}, iOS ${{ matrix.ios }})
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        device: [iPhone 16, iPhone SE (3rd generation), iPhone 16 Pro Max]
+        include:
+          - { device: iPhone 14, ios: "16.4" }
+          - { device: iPhone SE (3rd generation), ios: "16.4" }
+          - { device: iPhone 16 Pro Max, ios: "18.5" }
     steps:
       - uses: actions/checkout@v5
 
@@ -101,7 +127,10 @@ jobs:
 
       - name: Simulator
         run: |
-          RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['version'].startswith('18.5') and 'iOS' in r['name']][0])")
+          if ! xcrun simctl list runtimes | grep -q "iOS ${{ matrix.ios }}"; then
+            xcodebuild -downloadPlatform iOS -buildVersion "${{ matrix.ios }}" 2>&1 | tail -1
+          fi
+          RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['version'].startswith('${{ matrix.ios }}') and 'iOS' in r['name'] and r['isAvailable']][0])")
           UDID=$(xcrun simctl create "test phone" "${{ matrix.device }}" "$RUNTIME")
           echo "UDID=$UDID" >> "$GITHUB_ENV"
           xcrun simctl boot "$UDID"
@@ -110,13 +139,14 @@ jobs:
       - name: Mock server
         run: |
           python3 mock/server.py > mock.log 2>&1 &
-          for i in $(seq 60); do curl -sf http://127.0.0.1:8095/v1/health && break; sleep 1; done
+          for i in $(seq 60); do curl -sf http://127.0.0.1:8095/v1/health && exit 0; sleep 1; done
+          cat mock.log; exit 1
 
       - name: Unit and UI tests
         run: |
           set -o pipefail
           SKIP=""
-          if [ "${{ matrix.device }}" != "iPhone 16" ]; then SKIP="-skip-testing:CarDJTests"; fi
+          if [ "${{ matrix.device }}" = "iPhone SE (3rd generation)" ]; then SKIP="-skip-testing:CarDJTests"; fi
           xcodebuild test -project CarDJ.xcodeproj -scheme CarDJ -destination "id=$UDID" -resultBundlePath result.xcresult \
             -derivedDataPath dd CODE_SIGNING_ALLOWED=NO $SKIP 2>&1 | tee test.log \
             | grep -E "error:|warning: unre|Test Case.*(passed|failed)|Executed|BUILD|TEST" || true
@@ -131,7 +161,7 @@ jobs:
       - uses: actions/upload-artifact@v5
         if: always()
         with:
-          name: screenshots ${{ matrix.device }}
+          name: screenshots ${{ matrix.device }} iOS ${{ matrix.ios }}
           path: shots
           retention-days: 14
 

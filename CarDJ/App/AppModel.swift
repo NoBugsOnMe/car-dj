@@ -129,6 +129,8 @@ final class AppModel: ObservableObject {
         UIDevice.current.isBatteryMonitoringEnabled = true
         NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification).receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateIdleTimer() }.store(in: &watches)
+        settings.$lockScreenHeart.dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.player.updateCommands() }.store(in: &watches)
         settings.$cacheLimitGB.dropFirst().sink { [weak self] gb in
             guard let songs = self?.player.songs else { return }
             Task { await songs.setLimit(Int64(gb) << 30) }

@@ -98,9 +98,11 @@ struct SettingsView: View {
                     }
                     Toggle("Play when the car connects", isOn: $settings.playWhenCarConnects)
                     Toggle("Press Previous twice to talk", isOn: $settings.wheelTalk)
+                    Toggle("Heart on the lock screen", isOn: $settings.lockScreenHeart)
                 } header: { Text("In the car") } footer: {
                     Text("Playing when the car connects works while Car DJ is still open in the background. "
-                         + "With “twice to talk”, two quick presses of Previous on the steering wheel open the microphone; going back a song then takes a moment longer.")
+                         + "With “twice to talk”, two quick presses of Previous on the steering wheel open the microphone; going back a song then takes a moment longer. "
+                         + "The iPhone may show the heart where the Previous button was.")
                 }
 
                 Section {
