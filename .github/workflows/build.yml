@@ -24,7 +24,7 @@ jobs:
           sudo xcode-select -s /Applications/Xcode_16.4.app
           xcodebuild -version
           echo "iOS SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
-          brew install xcodegen ldid
+          bash .github/tools.sh
 
       - name: No API newer than iOS 16.4
         run: |
@@ -111,10 +111,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Build for the simulator
+      - name: Toolchain
         run: |
           sudo xcode-select -s /Applications/Xcode_16.4.app
-          brew install xcodegen
+          bash .github/tools.sh
+
+      - name: Build for the simulator
+        run: |
           xcodegen generate
           chmod +x mock/test-on.sh
           xcodebuild build-for-testing -project CarDJ.xcodeproj -scheme CarDJ -destination "generic/platform=iOS Simulator" \
