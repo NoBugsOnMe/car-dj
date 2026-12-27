@@ -1,10 +1,16 @@
 import AppIntents
 
-// Siri and the Shortcuts app. Intents that start music say so (AudioStartingIntent), otherwise iOS wouldn't let the app
-// begin to play while it is in the background.
+// Siri and the Shortcuts app.
+
+// Intents that start music say so, otherwise iOS wouldn't let the app begin to play while it is in the background. iOS 17 has
+// a new name for this protocol; the phone's iOS 16 only knows the old one, so the conformances stand in "deprecated" extensions.
+@available(*, deprecated) extension AskDJIntent: AudioStartingIntent {}
+@available(*, deprecated) extension ResumeIntent: AudioStartingIntent {}
+@available(*, deprecated) extension NextIntent: AudioStartingIntent {}
+@available(*, deprecated) extension ContinueBookIntent: AudioStartingIntent {}
 
 /// "Ask Car DJ for music" → "What do you want to hear?" → the answer goes to the DJ.
-struct AskDJIntent: AudioStartingIntent {
+struct AskDJIntent: AppIntent {
     static var title: LocalizedStringResource = "Ask the DJ"
     static var description = IntentDescription("Ask for music, an album, a mix or a book in your own words.")
     static var openAppWhenRun = false
@@ -36,7 +42,7 @@ struct TalkIntent: AppIntent {
     }
 }
 
-struct ResumeIntent: AudioStartingIntent {
+struct ResumeIntent: AppIntent {
     static var title: LocalizedStringResource = "Resume music"
     static var description = IntentDescription("Goes on with what was playing.")
     static var openAppWhenRun = false
@@ -62,7 +68,7 @@ struct PauseIntent: AppIntent {
     }
 }
 
-struct NextIntent: AudioStartingIntent {
+struct NextIntent: AppIntent {
     static var title: LocalizedStringResource = "Next song"
     static var description = IntentDescription("Skips to the next song.")
     static var openAppWhenRun = false
@@ -101,7 +107,7 @@ struct LikeIntent: AppIntent {
     }
 }
 
-struct ContinueBookIntent: AudioStartingIntent {
+struct ContinueBookIntent: AppIntent {
     static var title: LocalizedStringResource = "Continue my audiobook"
     static var description = IntentDescription("Goes on with spoken word where you stopped.")
     static var openAppWhenRun = false

@@ -1,3 +1,5 @@
+import AVFoundation
+import SwiftUI
 import XCTest
 @testable import CarDJ
 

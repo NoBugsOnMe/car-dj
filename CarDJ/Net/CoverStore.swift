@@ -8,7 +8,10 @@ actor CoverStore {
     /// Pixels Navidrome is asked for.
     enum Size: Int { case row = 180, card = 480, full = 1000 }
 
-    private nonisolated(unsafe) let memory = NSCache<NSString, UIImage>()
+    /// NSCache may be used from any thread.
+    private final class Memory: @unchecked Sendable { let cache = NSCache<NSString, UIImage>() }
+
+    private nonisolated let memory = Memory()
     private let dir: URL
     private var loading: [String: Task<UIImage?, Never>] = [:]
     private var written = 0
@@ -16,7 +19,7 @@ actor CoverStore {
     init() {
         dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("covers")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        memory.totalCostLimit = 90 << 20
+        memory.cache.totalCostLimit = 90 << 20
     }
 
     private static func key(_ id: String, _ size: Size) -> String {
@@ -25,12 +28,12 @@ actor CoverStore {
 
     /// Straight from memory, for the first frame of a row.
     nonisolated func ready(_ id: String, _ size: Size) -> UIImage? {
-        memory.object(forKey: Self.key(id, size) as NSString)
+        memory.cache.object(forKey: Self.key(id, size) as NSString)
     }
 
     func image(_ id: String, _ size: Size, from server: Subsonic) async -> UIImage? {
         let key = Self.key(id, size)
-        if let i = memory.object(forKey: key as NSString) { return i }
+        if let i = memory.cache.object(forKey: key as NSString) { return i }
         if let t = loading[key] { return await t.value }
         let file = dir.appendingPathComponent(key)
         let url = server.coverURL(id, size: size.rawValue)
@@ -45,7 +48,7 @@ actor CoverStore {
         let image = await task.value
         loading[key] = nil
         if let image {
-            memory.setObject(image, forKey: key as NSString, cost: Int(image.size.width * image.size.height * image.scale * image.scale) * 4)
+            memory.cache.setObject(image, forKey: key as NSString, cost: Int(image.size.width * image.size.height * image.scale * image.scale) * 4)
             written += 1
             if written % 200 == 0 { prune() }
         }
@@ -68,7 +71,7 @@ actor CoverStore {
     }
 
     func removeAll() {
-        memory.removeAllObjects()
+        memory.cache.removeAllObjects()
         try? FileManager.default.removeItem(at: dir)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     }

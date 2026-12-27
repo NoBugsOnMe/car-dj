@@ -1,35 +1,67 @@
 # Car DJ
 
-An iPhone app (SwiftUI, iOS 16.4+) for a self-hosted "AI DJ": ask for music by voice, by Siri
-("DJ in Car DJ") or by typing; a DJ service on your own computer picks a mix from your own library and the
-app streams it from your own [Navidrome](https://www.navidrome.org/) server, over the LAN or a VPN.
-
-* Streams 256 kbps AAC from Navidrome (Subsonic API) with AVQueuePlayer, in the background.
-* Now-playing info and remote commands, so a car's screen shows the song and steering-wheel buttons work.
-* Mic button: records with the phone's own mic while the music keeps playing over Bluetooth (A2DP),
-  lowered while you speak.
-* Siri App Shortcut "DJ in Car DJ" asks "What do you want to hear?" and sends the answer to the DJ.
-* Downloads the next few songs ahead for dead zones.
-* Server addresses and login in Settings; the password and the DJ token are kept in the Keychain.
+An iPhone app (SwiftUI, iOS 16.4+) for a self-hosted "AI DJ" in the car. Say what you want to hear; a DJ service on your
+own computer picks it from your own library, and the app streams it from your own
+[Navidrome](https://www.navidrome.org/) server, over the LAN or a VPN.
 
 No addresses, logins or tokens are in this repository; they are entered on the phone.
 
-## Build
+## What it does
 
-There is no Xcode project in the repository: GitHub Actions (`.github/workflows/build.yml`, macOS runner)
-generates it from `project.yml` with XcodeGen, builds unsigned for iOS 16.4, checks that the binary's
-minimum OS is 16.4 and that no newer API is used, fake-signs it with `ldid` (`entitlements.plist`), and
-uploads **CarDJ.ipa** as a build artifact for TrollStore.
+* **Talk.** One tap on the microphone. It stops by itself when you stop talking; tap again to send at once, swipe down to
+  cancel, or hold the button while you talk. Requests are recorded with the phone's own microphone, so the music stays on
+  Bluetooth A2DP; it is silent while you speak.
+* **Now playing** with large controls, colours taken from the cover, a live visualizer (bars or a wave, tap it), and the
+  DJ's answer. Misheard? Tap what you meant, or go back to what was playing.
+* **Mixes and audiobooks** go on where you stopped, with 15 / 30 second jumps and playback speed for spoken word.
+* **Library**: albums, artists, DJ mixes, spoken word, stations, playlists; search; quick picks, your last requests, and
+  your own buttons.
+* **Queue**: reorder, remove, play next, save as a playlist.
+* **Sound**: even loudness with a peak limiter (it never distorts), silence between songs skipped.
+* **Dead zones**: the next songs are loaded ahead, and everything you have heard stays on the phone up to a limit you choose.
+  When home can't be reached the app says so and offers those songs.
+* **Car and lock screen**: title, artist and cover, seeking, 15 / 30 second skips for long items, heart and "never again".
+  Optional: two quick presses of Previous on the steering wheel open the microphone; play when the car connects.
+* **Siri and Shortcuts**: "Ask Car DJ for music", "Talk to Car DJ", "Resume", "Next song", "What's playing",
+  "Like this song", "Continue my book in Car DJ". Links for automations: `cardj://listen`, `cardj://ask?text=…`,
+  `cardj://play`, `cardj://pause`.
 
-## DJ service API
+## How it is built
 
-`POST /v1/command?stream=1` (JSON `text` or multipart `audio`, plus `session`, `now_playing`) streams
-NDJSON: `{"event":"first","id"}` then `{"event":"result","ids","replace","summary"}`. Also `/v1/played`,
-`/v1/more`, `/v1/warm`, `/v1/health`. Bearer token auth.
+There is no Xcode project in the repository and no Mac needed: GitHub Actions (`.github/workflows/build.yml`) generates the
+project from `project.yml` with XcodeGen, builds it unsigned for iOS 16.4, checks that the binary's minimum OS is 16.4
+and that no newer API is used, and fake-signs it with `ldid` (`entitlements.plist`) for TrollStore.
+
+At the same time the tests run on three simulators, from the smallest to the largest iPhone:
+
+* `Tests/Unit`: reading the service's answers, the queue, the end-of-speech rule, loudness, offline songs, colours.
+* `Tests/UI`: a walk through every screen, upright, sideways and with very large text, against `mock/server.py`: a stand-in
+  for the computer at home with invented artists, generated covers and generated music. The pictures are the artifacts
+  `screenshots …` of each run.
+
+A push to `main` publishes the build as the release **latest** once everything has passed. The branch `next` builds and tests
+the same way and publishes nothing; its app is the artifact `CarDJ-ipa`.
+
+To try the app in a simulator against the mock server, start `python3 mock/server.py` and enter
+`http://127.0.0.1:8095`, token `mock-token`, and `http://127.0.0.1:4533`, user `listener`, password `secret`.
+
+| Folder | What is in it |
+|---|---|
+| `CarDJ/App` | the app, requests and answers (`AppModel`), the library's start page |
+| `CarDJ/Talk` | microphone, end-of-speech detection, the DJ's voice, sounds |
+| `CarDJ/Audio` | player, queue, loudness and spectrum, songs kept on the phone, audio session |
+| `CarDJ/Net` | the DJ service, Navidrome (Subsonic API), connection state, covers |
+| `CarDJ/UI`, `CarDJ/Siri` | screens; Siri and Shortcuts |
+
+## The DJ service
+
+The app talks to it over HTTP with a bearer token. Requests (`POST /v1/command?stream=1`, words or a recording) are
+answered line by line: what was understood, a first song to play at once, then the whole queue. The other calls play, browse
+and search the library, correct a misheard request, go back to the previous queue, remember positions, and speak. The full
+description is `API.md` next to the service. The app also works with version 1 of the service, without the library.
 
 ## Install
 
-Every push to `main` publishes the build as the release **latest**: on the iPhone, open
-`https://github.com/NoBugsOnMe/car-dj/releases/latest/download/CarDJ.ipa` in Safari, then share the file to
-TrollStore (or paste that URL into TrollStore's "Install from URL"). Open Car DJ, fill in Settings, tap
-"Test connection".
+On the iPhone open `https://github.com/NoBugsOnMe/car-dj/releases/latest/download/CarDJ.ipa` in Safari and share the file to
+TrollStore (or paste that address into TrollStore's "Install from URL"). Open Car DJ and fill in the two addresses, the
+login and the token; "Connect" says what is wrong if something is.

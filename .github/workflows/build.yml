@@ -52,7 +52,14 @@ jobs:
           xcrun vtool -show-build "$APP/CarDJ" | tee vtool.txt
           grep -E 'minos 16\.4' vtool.txt
           test "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP/Info.plist")" = "16.4"
-          ls "$APP/Metadata.appintents" || echo "::warning::no App Intents metadata (Siri shortcut)"
+          # Siri: every intent, and which of them may start music from the background
+          python3 - "$APP/Metadata.appintents/extract.actionsdata" <<'EOF' || echo "::warning::no App Intents metadata (Siri shortcut)"
+          import json, sys
+          d = json.load(open(sys.argv[1]))
+          for name, a in sorted(d["actions"].items()):
+              print(name, a.get("systemProtocols"))
+          print(len(d.get("autoShortcuts", [])), "Siri shortcuts")
+          EOF
 
       - name: Fake-sign and package
         run: |
@@ -118,17 +125,7 @@ jobs:
       - name: Screenshots
         if: always()
         run: |
-          mkdir -p raw shots
-          xcrun xcresulttool export attachments --path result.xcresult --output-path raw || true
-          python3 - <<'EOF'
-          import json, os, re, shutil
-          m = json.load(open("raw/manifest.json"))
-          for t in m:
-              for a in t.get("attachments", []):
-                  name = re.sub(r"_\d+_[0-9A-F-]{36}", "", a.get("suggestedHumanReadableName") or a["exportedFileName"])
-                  shutil.copy(os.path.join("raw", a["exportedFileName"]), os.path.join("shots", name))
-          print(sorted(os.listdir("shots")))
-          EOF
+          python3 mock/screenshots.py result.xcresult shots
           tail -30 mock.log
 
       - uses: actions/upload-artifact@v5
