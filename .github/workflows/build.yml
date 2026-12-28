@@ -167,7 +167,7 @@ jobs:
   # shows up as a failed job but doesn't fail the build.
   carplay:
     name: CarPlay (iPhone 14, iOS 16.4)
-    runs-on: macos-15-intel
+    runs-on: macos-15             # with a graphics chip: two screens are too much for the Intel machines
     timeout-minutes: 45
     continue-on-error: true
     steps:

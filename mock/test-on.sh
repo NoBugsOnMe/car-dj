@@ -33,6 +33,10 @@ EOF
   xcrun simctl spawn "$udid" log stream --level debug --style compact --predicate \
     '(process == "CarDJ" AND (subsystem == "com.cardj.app" OR messageType == error OR messageType == fault)) OR (process CONTAINS "CarPlay" AND (messageType == error OR messageType == fault))' \
     > logs/system.log 2>&1 &
+  mkdir -p "shots/$name"
+  xcrun simctl io "$udid" screenshot --display=external "shots/$name/car-before.png" || true
+  screencapture -x "shots/$name/desktop.png" || true
+  uptime
 fi
 xcodebuild test-without-building -project CarDJ.xcodeproj -scheme CarDJ -destination "id=$udid" -derivedDataPath dd \
   -resultBundlePath "$result" CODE_SIGNING_ALLOWED=NO "$@" 2>&1 | tee "$log" \
