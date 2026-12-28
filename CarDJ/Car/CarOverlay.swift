@@ -16,12 +16,12 @@ protocol CarStage: AnyObject {
 let mostTemplates = 5
 
 extension CPInterfaceController: CarStage {
-    private var isOnNowPlaying: Bool { topTemplate === CPNowPlayingTemplate.shared || templates.last === CPNowPlayingTemplate.shared }
+    @MainActor private var isOnNowPlaying: Bool { topTemplate === CPNowPlayingTemplate.shared || templates.last === CPNowPlayingTemplate.shared }
 
     /// iOS 16 ends an app that puts anything but a list on top of "Now Playing", even the listening screen or a message.
     func leaveNowPlaying(done: @escaping @MainActor (Bool) -> Void) { leave(tries: 4, left: false, done: done) }
 
-    private func leave(tries: Int, left: Bool, done: @escaping @MainActor (Bool) -> Void) {
+    @MainActor private func leave(tries: Int, left: Bool, done: @escaping @MainActor (Bool) -> Void) {
         guard isOnNowPlaying, tries > 0 else { return done(left) }
         popTemplate(animated: false) { ok, e in
             diary("left Now Playing: \(ok) \(e?.localizedDescription ?? "")")
