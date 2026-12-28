@@ -443,6 +443,7 @@ final class AppModel: ObservableObject {
         values["hz"] = Int(AVAudioSession.sharedInstance().sampleRate)
         values["channels"] = AVAudioSession.sharedInstance().outputNumberOfChannels
         if t.microphone != nil { values["rest_ms"] = session.restTook }
+        values["feed"] = player.feedWorks ? 1 : 0
         dj.metrics(values)
     }
     private func fail(_ e: AppError, heard: String?) {

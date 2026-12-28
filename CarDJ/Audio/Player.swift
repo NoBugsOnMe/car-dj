@@ -63,7 +63,13 @@ final class Player: ObservableObject {
         let local: Bool
         /// dB, see AudioTap.
         let gain: Double
+        /// What the DJ says about the end of the audible part, in seconds of the item.
+        let end: Double?
+        /// How a stream gets to AVPlayer; nil for files, and when it plays the stream directly.
+        let feed: StreamFeed?
         var seek: Double
+        /// The feed has received everything.
+        var arrived = false
     }
 
     private var loaded: [ObjectIdentifier: Loaded] = [:]
@@ -77,6 +83,8 @@ final class Player: ObservableObject {
     /// The queue ran out (or "next" was pressed on its last song): go on as soon as more songs arrive.
     private var goOnWithMore = false
     private var attempts = 0
+    /// How often AVPlayer couldn't make anything of a feed although there was enough data.
+    private var feedFailures = 0
     /// Loading must not take forever, and iOS must not put the app to sleep in the background while it is silent.
     private var patience: Task<Void, Never>?
     private var background = UIBackgroundTaskIdentifier.invalid
@@ -437,6 +445,7 @@ final class Player: ObservableObject {
         let t = entry.track
         let begin = position ?? startOfSong(t)
         let asset: AVURLAsset, offset: Double, local: Bool
+        var feed: StreamFeed?
         if let file = songs.localURL(t.id) {
             asset = AVURLAsset(url: file)
             offset = 0
@@ -447,25 +456,52 @@ final class Player: ObservableObject {
             // silence at the beginning stays.
             offset = begin >= (position == nil ? 3 : 1) ? begin.rounded(.down) : 0
             let kbps = connection.metered ? settings.cellularQuality : 256
-            guard let url = subsonic.streamURL(t.id, kbps: kbps, offset: offset) else { return nil }
-            // the stream is plain AAC without a file extension: tell AVFoundation the type
-            asset = AVURLAsset(url: url, options: ["AVURLAssetOutOfBandMIMETypeKey": "audio/aac"])
+            guard let whole = subsonic.streamURL(t.id, kbps: kbps), let url = subsonic.streamURL(t.id, kbps: kbps, offset: offset) else { return nil }
+            if attempts == 0 && feedWorks {
+                feed = StreamFeed(url: whole, offset: Int(offset), duration: t.duration, kbps: kbps, ahead: long ? 600 : nil) { [weak self] file, seconds in
+                    Task { @MainActor in
+                        if let self { self.arrived(entry, file, offset: offset, seconds: seconds) } else { try? FileManager.default.removeItem(at: file) }
+                    }
+                }
+            }
+            // directly: the stream is plain AAC without a file extension, so AVFoundation has to be told the type
+            asset = feed?.asset ?? AVURLAsset(url: url, options: ["AVURLAssetOutOfBandMIMETypeKey": "audio/aac"])
             local = false
         }
         let item = AVPlayerItem(asset: asset)
         item.preferredForwardBufferDuration = long ? 600 : 300          // dead zones; a whole song is only a few megabytes
         item.audioTimePitchAlgorithm = t.kind == .spoken ? .timeDomain : .spectral
-        if settings.skipSilence, let end = t.end, end > begin + 20, t.duration - end > 1.5 {
-            item.forwardPlaybackEndTime = CMTime(seconds: end + 0.2 - offset, preferredTimescale: 600)
-        }
+        var end: Double?
+        if settings.skipSilence, let e = t.end, e > begin + 20, t.duration - e > 1.5 { end = e + 0.2 - offset }
+        // after the song a feed only has silence
+        if let e = end ?? (feed == nil ? nil : t.duration - offset) { item.forwardPlaybackEndTime = CMTime(seconds: e, preferredTimescale: 600) }
         let id = ObjectIdentifier(item)
         let l = Loaded(item: item, asset: asset, entry: entry.id, offset: offset, local: local, gain: settings.evenLoudness ? t.gain ?? 0 : 0,
-                       seek: local && begin > 0.25 ? begin : 0)
+                       end: end, feed: feed, seek: local && begin > 0.25 ? begin : 0)
         loaded[id] = l
         itemWatch[id] = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             Task { @MainActor in self?.itemStatusChanged(item) }
         }
         return l
+    }
+
+    /// AVPlayer gets streams through a `StreamFeed`, unless that has turned out not to work on this phone.
+    var feedWorks: Bool { feedFailures < 2 }
+
+    /// A stream has been received completely.
+    private func arrived(_ entry: PlayQueue.Entry, _ file: URL, offset: Double, seconds: Double) {
+        if let id = loaded.first(where: { $0.value.entry == entry.id })?.key, var l = loaded[id] {
+            l.arrived = true
+            loaded[id] = l
+            // now it is known exactly where the sound ends
+            l.item.forwardPlaybackEndTime = CMTime(seconds: min(l.end ?? .infinity, seconds), preferredTimescale: 600)
+        }
+        if offset == 0 {
+            Task { await songs.adopt(file, as: entry.track) }
+        } else {
+            try? FileManager.default.removeItem(at: file)
+        }
+        prefetch()
     }
 
     /// Loudness and the visualizer have to be in place before AVPlayer sees the item (`insert`): it may ignore them later.
@@ -482,6 +518,7 @@ final class Player: ObservableObject {
         AudioTap.shared.clear()
         av.pause()              // otherwise the next item would start by itself, before it is ready for it
         av.removeAllItems()
+        loaded.values.forEach { $0.feed?.close() }
         loaded.removeAll()
         itemWatch.removeAll()
     }
@@ -499,6 +536,7 @@ final class Player: ObservableObject {
             p.av.insert(l.item, after: nil)
             p.loadNext()
         }
+        prefetchSoon()
     }
 
     /// Makes sure the song after the current one is the one in the queue.
@@ -508,13 +546,17 @@ final class Player: ObservableObject {
             if av.items().contains(l.item) { av.remove(l.item) }
             forget(l.item)
         }
-        guard let n = queue.next, !loaded.values.contains(where: { $0.entry == n.id }), let l = make(n, from: nil) else { return }
+        guard let n = queue.next, !loaded.values.contains(where: { $0.entry == n.id }) else { return }
+        // It is fetched as soon as this one has arrived, and comes in then (`songSaved`): two at a time would only slow this one down.
+        if feedWorks && songs.localURL(n.track.id) == nil { return }
+        guard let l = make(n, from: nil) else { return }
         prepare(l) { p in
             if p.queue.next?.id == l.entry, p.av.canInsert(l.item, after: cur) { p.av.insert(l.item, after: cur) } else { p.forget(l.item) }
         }
     }
 
     private func forget(_ item: AVPlayerItem) {
+        loaded[ObjectIdentifier(item)]?.feed?.close()
         loaded[ObjectIdentifier(item)] = nil
         itemWatch[ObjectIdentifier(item)] = nil
     }
@@ -526,9 +568,12 @@ final class Player: ObservableObject {
     /// A song has arrived on the phone. When it is the next one, it plays from here and not from the stream prepared earlier:
     /// there may be no connection when its turn comes.
     private func songSaved(_ id: String) {
-        guard queue.next?.track.id == id, let l = nextLoaded, !l.local else { return }
-        if av.items().contains(l.item) { av.remove(l.item) }
-        forget(l.item)
+        guard queue.next?.track.id == id else { return }
+        if let l = nextLoaded {
+            guard !l.local else { return }
+            if av.items().contains(l.item) { av.remove(l.item) }
+            forget(l.item)
+        }
         loadNext()
     }
 
@@ -630,6 +675,7 @@ final class Player: ObservableObject {
         guard queue.current != nil, wantsPlay else { return }
         attempts += 1
         let at = clock.elapsed
+        if let l = currentLoaded, let f = l.feed, at <= l.offset + 0.5, f.received > 100_000 { feedFailures += 1 }
         unloadAll()
         if attempts <= 2 {
             setStatus(.loading)
@@ -675,6 +721,7 @@ final class Player: ObservableObject {
         guard t.isFinite else { return }
         let now = l.offset + max(0, t)
         if abs(now - clock.elapsed) > 0.05 { clock.elapsed = now }
+        l.feed?.heard(t)
         if clock.duration <= 0, let d = av.currentItem?.duration.seconds, d.isFinite, d > 0 { clock.duration = l.offset + d }
         if av.timeControlStatus == .playing {
             if awaitingSound, t > 0.05 {
@@ -720,8 +767,12 @@ final class Player: ObservableObject {
         }
         guard status != .waiting else { return }
         patience = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 15_000_000_000)
-            guard !Task.isCancelled, let self, self.wantsPlay, self.status == .loading else { return }
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            // plenty of sound is here, but AVPlayer can't make anything of it: directly, then
+            if let l = self.currentLoaded, let f = l.feed, l.item.status != .readyToPlay, f.received > 200_000 { return self.recover() }
+            try? await Task.sleep(nanoseconds: 11_000_000_000)
+            guard !Task.isCancelled, self.wantsPlay, self.status == .loading else { return }
             self.recover()
         }
     }
@@ -798,9 +849,12 @@ final class Player: ObservableObject {
     /// Long mixes only over Wi-Fi: an hour is more than 100 MB.
     func prefetch() {
         guard queue.current != nil, !connection.isOffline else { return }
+        let l = currentLoaded, isFed = l?.feed != nil && l?.offset == 0
+        // one after the other: `arrived` calls again
+        if isFed && !long && l?.arrived == false { return }
         let metered = connection.metered, kbps = metered ? settings.cellularQuality : 256
         var list = Array(queue.upcoming.prefix(max(1, settings.cacheAhead))).map(\.track)
-        if !metered, let c = current { list.append(c) }
+        if !metered && !isFed, let c = current { list.append(c) }
         let wanted = list.filter { !metered || $0.duration < 1200 }.compactMap { t in
             subsonic.streamURL(t.id, kbps: kbps).map { SongStore.Wanted(track: t, url: $0) }
         }

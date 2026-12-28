@@ -9,12 +9,29 @@ struct ListeningView: View {
     @Environment(\.verticalSizeClass) private var height
     @State private var example = Self.examples.randomElement() ?? ""
     @State private var drag: CGFloat = 0
+    /// Its contents exist while it is shown, and until it has faded away.
+    @State private var present = false
 
     private static let examples = ["a trance mix for the highway", "something like that song, but calmer", "an hour of deep house",
                                    "the album this song is from", "more upbeat", "continue my audiobook", "nineties hip hop",
                                    "skip ahead five minutes", "what is this song?"]
 
     var body: some View {
+        ZStack { if present { screen } }
+            .onChange(of: on) { now in
+                if now {
+                    example = Self.examples.randomElement() ?? ""
+                    present = true
+                } else {
+                    Task {
+                        try? await Task.sleep(nanoseconds: 350_000_000)
+                        if !talk.showing { present = false }
+                    }
+                }
+            }
+    }
+
+    private var screen: some View {
         let low = height == .compact
         let content = Group {
             LevelRing(meter: talk.meter, listening: talk.isListening, on: on)
@@ -32,7 +49,7 @@ struct ListeningView: View {
             }
             .padding(.horizontal, 28)
         }
-        ZStack(alignment: .topLeading) {
+        return ZStack(alignment: .topLeading) {
             Rectangle().fill(.ultraThinMaterial).overlay(Color.black.opacity(0.55)).ignoresSafeArea()
             Group {
                 if low { HStack(spacing: 20) { content } } else { VStack(spacing: 34) { content } }
@@ -52,7 +69,7 @@ struct ListeningView: View {
                 withAnimation(.spring()) { drag = 0 }
             })
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .onChange(of: on) { if $0 { example = Self.examples.randomElement() ?? "" } }
+
         .accessibilityElement(children: .contain)
         .accessibilityAction(.escape) { talk.cancel() }
     }

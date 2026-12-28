@@ -119,6 +119,19 @@ actor SongStore {
         onSaved?(w.track.id)
     }
 
+    /// A song that has just been streamed from beginning to end.
+    func adopt(_ arrived: URL, as track: Track) {
+        let to = file(track.id), size = (try? FileManager.default.attributesOfItem(atPath: arrived.path)[.size] as? Int64) ?? 0
+        guard localURL(track.id) == nil, size > 8_000, (try? FileManager.default.moveItem(at: arrived, to: to)) != nil else {
+            try? FileManager.default.removeItem(at: arrived)
+            return
+        }
+        index[Self.name(track.id)] = Entry(track: track, bytes: size, used: Date())
+        prune()
+        save()
+        onSaved?(track.id)
+    }
+
     // MARK: what is there
 
     /// A song was played: it moves to the back of the line for removal.

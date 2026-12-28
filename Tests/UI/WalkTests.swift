@@ -219,7 +219,7 @@ final class WalkTests: XCTestCase {
         photo("24-artist")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         pause(0.8)
-        if app.buttons["Cancel"].exists { app.buttons["Cancel"].firstMatch.tap() }
+        if app.buttons["Cancel"].firstMatch.exists && app.buttons["Cancel"].firstMatch.isHittable { app.buttons["Cancel"].firstMatch.tap() }
         pause(0.8)
 
         let albums = app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Albums'")).firstMatch

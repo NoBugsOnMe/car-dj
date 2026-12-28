@@ -227,5 +227,20 @@ final class StreamTests: SoundCase {
         let survived = await wait(30) { player.clock.elapsed > 10 && player.status == .playing }
         XCTAssertTrue(survived, now)
         XCTAssertEqual(player.queue.index, 0, "still the same song")
+        XCTAssertTrue(player.feedWorks, "AVPlayer takes what the feed gives it")
+    }
+
+    /// A song that was streamed completely stays on the phone.
+    func testAHeardSongIsKept() async {
+        let song = tracks(1)[0]
+        player.start([song])
+        let started = await plays(from: 0.1)
+        XCTAssertTrue(started, now)
+        let kept = await wait(15) { player.songs.localURL(song.id) != nil }
+        XCTAssertTrue(kept)
+        XCTAssertEqual(player.status, .playing)
+        player.seek(to: 200)            // far into it: from the file now
+        let jumped = await plays(from: 200.2)
+        XCTAssertTrue(jumped, now)
     }
 }
