@@ -111,7 +111,7 @@ final class Talk: ObservableObject {
         do {
             try microphone.start()
         } catch {
-            onMusic?(.normal)
+            settle()            // the DJ may have been working on something before
             failed()            // to be heard, too: this may have been the steering wheel
             onProblem?(error.localizedDescription)
             return

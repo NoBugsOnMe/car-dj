@@ -16,6 +16,8 @@ struct CarRow: Equatable {
         case play(Item)
         /// Opens the list of all albums, all mixes, …
         case browse(Item.Kind)
+        /// Opens a part of it: "B", and what begins with that.
+        case open(String, [Item])
         /// To a song further down the queue.
         case jump(UUID)
         case playSaved
@@ -33,7 +35,12 @@ struct CarRow: Equatable {
     var action: Action
 
     /// Leads to another list.
-    var opens: Bool { if case .browse = action { return true } else { return false } }
+    var opens: Bool {
+        switch action {
+        case .browse, .open: return true
+        default: return false
+        }
+    }
 
     /// CarPlay's item for this line. `chosen` gets the action and something to call when it is done; until then the car shows
     /// that it is working on it.
@@ -88,6 +95,10 @@ enum CarLists {
         var out: [CarSection] = []
         func add(_ title: String?, _ rows: [CarRow]) { if !rows.isEmpty { out.append(CarSection(title: title, rows: rows)) } }
 
+        // always in the same place, whatever happens to the connection: nobody should have to look for it on the road
+        var first = [CarRow(title: "Talk", detail: "Say what you want to hear", symbol: "mic.fill", colour: .brand, action: .talk)]
+        if let t = s.paused { first.append(song(t, title: "Resume", detail: [t.title, t.artist], symbol: "play.fill", action: .resume)) }
+        add(nil, first)
         if let p = s.problem {
             var rows = [CarRow(title: "Check again", symbol: "arrow.clockwise", colour: .grey, action: .checkConnection)]
             if s.saved > 0 {
@@ -95,9 +106,6 @@ enum CarLists {
             }
             add(p == .noNetwork ? "Phone is offline" : "Can't reach home", rows)
         }
-        var first = [CarRow(title: "Talk", detail: "Say what you want to hear", symbol: "mic.fill", colour: .brand, action: .talk)]
-        if let t = s.paused { first.append(song(t, title: "Resume", detail: [t.title, t.artist], symbol: "play.fill", action: .resume)) }
-        add(nil, first)
         add("My buttons", buttons(s.presets))
         add("Continue listening", s.home.unfinished.prefix(4).map(line))
         add("Quick picks", buttons(s.picks))
@@ -120,13 +128,20 @@ enum CarLists {
         return rows.isEmpty ? [] : [CarSection(rows: rows)]
     }
 
-    /// All of one kind, in the DJ's order. A long list is divided by first letters, and what is new stands on top.
-    static func all(_ items: [Item], new: [Item] = []) -> [CarSection] {
+    /// All of one kind, in the DJ's order. A long list is divided by first letters, and what is new stands on top. A list in the car
+    /// ends after `limit` lines: when there are more, it only has the letters, and each opens a list of its own.
+    static func all(_ items: [Item], new: [Item] = [], limit: Int = 500) -> [CarSection] {
         guard items.count > 24 else { return items.isEmpty ? [] : [CarSection(rows: items.map(line))] }
         let groups = Dictionary(grouping: items) { letter(of: $0.title) }
         let letters = groups.keys.sorted { ($0 == "#" ? "~" : $0) < ($1 == "#" ? "~" : $1) }
-        return (new.isEmpty ? [] : [CarSection(title: "Recently added", rows: new.map(line))])
-            + letters.map { CarSection(title: $0, letter: $0, rows: (groups[$0] ?? []).map(line)) }
+        let top = new.isEmpty ? [] : [CarSection(title: "Recently added", rows: new.map(line))]
+        guard items.count + new.count > limit else {
+            return top + letters.map { CarSection(title: $0, letter: $0, rows: (groups[$0] ?? []).map(line)) }
+        }
+        return top + [CarSection(title: "A to Z", rows: letters.map { l in
+            let part = groups[l] ?? []
+            return CarRow(title: l, detail: part.count.formatted(), symbol: l == "#" ? "number" : "\(l.lowercased()).circle.fill", colour: .of(l), action: .open(l, part))
+        })]
     }
 
     /// A to Z, or "#". As the DJ sorts: signs and "The" in front don't count, and names that begin with a number come last.

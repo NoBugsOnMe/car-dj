@@ -29,6 +29,8 @@ targets:
         INFOPLIST_FILE: CarDJ/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: "NO"
+        # only for the test drive in the simulator; the real app is signed with entitlements.plist
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]": mock/carplay.entitlements
   CarDJWidget:                          # built separately and only put into CarDJ-widget.ipa
     type: app-extension
     platform: iOS

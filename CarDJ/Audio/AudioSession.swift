@@ -84,12 +84,21 @@ final class AudioSession: MicrophoneSession {
         listening = false
         try? change(to: .playback)
         // CarPlay may have opened the app: the car's radio goes on until there is something else to hear
-        if Self.output != .carAudio { activate() }
+        if Self.output == .carAudio { isHeldBack = true } else { activate() }
         settled = Self.output
     }
 
+    /// Not switched on since the start of the app, because of the car.
+    private var isHeldBack = false
+
     /// After a call or Siri the session may be off.
-    func activate() { try? AVAudioSession.sharedInstance().setActive(true) }
+    func activate() {
+        isHeldBack = false
+        try? AVAudioSession.sharedInstance().setActive(true)
+    }
+
+    /// Siri has asked for something to hear. iOS allows an app in the background to begin while Siri asks, maybe not a moment later.
+    func activateForSiri() { if isHeldBack { activate() } }
 
     var isReady: Bool { AVAudioSession.sharedInstance().category == .playAndRecord }
 

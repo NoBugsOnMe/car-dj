@@ -9,12 +9,15 @@ private final class Stage: Microphone {
     var speech: [ClosedRange<Double>] = []
     /// The second recorder starts.
     var cutsWork = true
+    /// iOS doesn't allow recording: the app isn't in front.
+    var locked = false
     var onClose: (() -> Void)?
     private(set) var running = false
     private var parts = 0
 
     func prepare() {}
     func start() throws {
+        if locked { throw AppError.server("The microphone isn't available") }
         time = 0
         parts = 0
         running = true
@@ -356,6 +359,19 @@ final class TalkTests: XCTestCase {
         XCTAssertEqual(talk.heard, "play jazz")
         run(to: 5)
         XCTAssertTrue(sent.isEmpty && ahead.isEmpty)
+    }
+
+    /// Asked again, but the microphone doesn't open: the screen must not stay.
+    func testNoMicrophoneWhileTheDJWorks() {
+        listen([1...2.5])
+        run(to: 9) { talk.phase == .working }
+        XCTAssertEqual(talk.phase, .working)
+        stage.locked = true
+        talk.begin()
+        XCTAssertEqual(talk.phase, .idle)
+        XCTAssertFalse(talk.showing)
+        XCTAssertEqual(problems, ["The microphone isn't available"])
+        XCTAssertEqual(events.last, "music normal")
     }
 
     func testNobodySpeaks() {

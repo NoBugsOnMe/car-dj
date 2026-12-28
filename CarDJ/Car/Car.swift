@@ -14,11 +14,12 @@ final class CarSceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
         diary("car leaves")
         car?.close()
         car = nil
+        AppModel.shared.closedInCar(self, gone: true)
     }
 
-    func sceneDidBecomeActive(_ scene: UIScene) { diary("car scene active"); AppModel.shared.openedInCar() }
+    func sceneDidBecomeActive(_ scene: UIScene) { diary("car scene active"); AppModel.shared.openedInCar(self) }
     func sceneWillResignActive(_ scene: UIScene) { diary("car scene resigns") }
-    func sceneDidEnterBackground(_ scene: UIScene) { diary("car scene background"); AppModel.shared.closedInCar() }
+    func sceneDidEnterBackground(_ scene: UIScene) { diary("car scene background"); AppModel.shared.closedInCar(self) }
 }
 
 /// Car DJ on the car's own screen, made of Apple's templates: two lists, "Now Playing", and a screen for talking. There is one of
@@ -36,8 +37,8 @@ final class Car: NSObject {
     /// Lists opened from there.
     private var opened: [CarList] = []
     private var upNext: CarList?
-    /// The library's lists, once they have been fetched on this drive.
-    private var fetched: [Item.Kind: [CarSection]] = [:]
+    /// The library's lists as fetched on this drive, and when.
+    private var fetched: [Item.Kind: (sections: [CarSection], at: Date)] = [:]
     private var fetching: Task<Void, Never>?
     private var saved = 0
     private var buttons: String?
@@ -45,9 +46,11 @@ final class Car: NSObject {
     private var voice: CarVoice?
     /// Instead of the voice screen when the listener says when the request ends: it has a button for that.
     private var sendAlert: CPAlertTemplate?
-    /// Somebody is talking; and what was on when they began.
+    /// Somebody is talking; and what was on, and what the DJ had said last, when they began.
     private var talking = false
-    private var before: UUID?
+    private var before: (music: UUID?, card: UUID?) = (nil, nil)
+    /// Asks whether home is still there while the DJ is working.
+    private var doubt: Task<Void, Never>?
     private var watches: Set<AnyCancellable> = []
 
     init(_ screen: CPInterfaceController, model: AppModel) {
@@ -80,9 +83,9 @@ final class Car: NSObject {
     func close() {
         watches.removeAll()
         fetching?.cancel()
+        doubt?.cancel()
         CPNowPlayingTemplate.shared.remove(self)
         ([forYou, library] + opened).forEach { $0.stopLoading() }
-        model.closedInCar()
     }
 
     private func watch() {
@@ -123,9 +126,13 @@ final class Car: NSObject {
         } else {
             for list in [forYou, library] { list.show([], note: "Open Car DJ on the iPhone to set it up") }
         }
-        upNext?.show(CarLists.upNext(p.queue), note: p.long ? "Nothing after this" : "The DJ adds more as you listen")
+        if let upNext { showQueue(in: upNext) }
         showButtons()
         if m.connection.isOffline { countSaved() }
+    }
+
+    private func showQueue(in list: CarList) {
+        list.show(CarLists.upNext(model.player.queue), note: model.player.long ? "Nothing after this" : "The DJ adds more as you listen")
     }
 
     private func countSaved() {
@@ -146,6 +153,10 @@ final class Car: NSObject {
         case .ask(let words): await follow { model.ask(words, source: "pick") }
         case .play(let item): await follow { model.play(item) }
         case .browse(let kind): await browse(kind)
+        case .open(let title, let items):
+            let list = makeList(title)
+            list.show([CarSection(rows: items.map(CarLists.line))])
+            open(list)
         case .jump(let id):
             guard let i = model.player.queue.entries.firstIndex(where: { $0.id == id }) else { return }
             model.player.play(at: i)
@@ -155,30 +166,54 @@ final class Car: NSObject {
         }
     }
 
+    /// Changes when something new is put on, not with every song.
+    private var music: UUID? { model.player.queue.entries.first?.id }
+
     /// Asks for something and waits until there is music or an answer. The line that was touched shows that it is working.
     private func follow(_ request: () -> Void) async {
-        let before = model.player.queue.current?.id
+        let old = music
         request()
-        while model.talk.phase == .working, model.player.queue.current?.id == before { try? await Task.sleep(nanoseconds: 50_000_000) }
-        if model.player.queue.current?.id != before { showNowPlaying() }
+        while model.talk.phase == .working, music == old { try? await Task.sleep(nanoseconds: 50_000_000) }
+        if music != old { showNowPlaying() }
     }
 
     private func playSaved() async {
-        let before = model.player.queue.current?.id
+        let old = music
         await model.playSavedSongs()
-        if model.player.queue.current?.id != before { showNowPlaying() }
+        if music != old { showNowPlaying() }
     }
 
     private func browse(_ kind: Item.Kind) async {
+        if let known = fetched[kind] {
+            let list = showAll(kind, known.sections)
+            // something may be new since then: it comes in a moment later
+            guard Date().timeIntervalSince(known.at) > 60 else { return }
+            Task {
+                guard let now = try? await fetch(kind) else { return }
+                list.show(now, note: Self.nothing)
+            }
+            return
+        }
         do {
-            if fetched[kind] == nil { fetched[kind] = try await everything(kind) }
-            let list = makeList(kind.plural)
-            list.show(fetched[kind] ?? [], note: "Nothing here yet")
-            open(list)
+            let all = try await fetch(kind)
+            if isInLibrary { showAll(kind, all) }
         } catch {
-            message(AppError.from(error).errorDescription ?? "")
+            if isInLibrary { message(AppError.from(error).errorDescription ?? "") }
         }
     }
+
+    private static let nothing = "Nothing here yet"
+
+    @discardableResult
+    private func showAll(_ kind: Item.Kind, _ sections: [CarSection]) -> CarList {
+        let list = makeList(kind.plural)
+        list.show(sections, note: Self.nothing)
+        open(list)
+        return list
+    }
+
+    /// Over a bad connection a list takes a while. By then the driver may have gone on to something else, or be talking.
+    private var isInLibrary: Bool { screen.templates.count == 1 && !talking }
 
     /// All lists, before anybody asks for them: together they are smaller than half a minute of music.
     private func fetchAhead() {
@@ -186,23 +221,25 @@ final class Car: NSObject {
             try? await Task.sleep(nanoseconds: 4_000_000_000)
             for kind in CarLists.kinds {
                 guard !Task.isCancelled, let self, self.model.settings.isConfigured else { return }
-                if self.fetched[kind] == nil { self.fetched[kind] = try? await self.everything(kind) }
+                if self.fetched[kind] == nil { _ = try? await self.fetch(kind) }
             }
         }
     }
 
-    /// As much of it as fits into one list in the car, a few hundred at a time.
-    private func everything(_ kind: Item.Kind) async throws -> [CarSection] {
-        let client = model.library.client, limit = CPListTemplate.maximumItemCount
+    /// Everything of one kind, a few hundred at a time.
+    private func fetch(_ kind: Item.Kind) async throws -> [CarSection] {
+        let client = model.library.client
         async let new = newest(kind)
         var items: [Item] = [], total = 1
-        while items.count < min(total, limit) {
-            let page = try await client.browse(kind, offset: items.count, limit: min(200, limit - items.count))
+        while items.count < total {
+            let page = try await client.browse(kind, offset: items.count, limit: 200)
             if page.items.isEmpty { break }
             items += page.items
             total = page.total
         }
-        return CarLists.all(items, new: await new)
+        let all = CarLists.all(items, new: await new, limit: CPListTemplate.maximumItemCount)
+        fetched[kind] = (all, Date())
+        return all
     }
 
     private func newest(_ kind: Item.Kind) async -> [Item] {
@@ -210,13 +247,20 @@ final class Car: NSObject {
         return (try? await model.library.client.browse(kind, sort: "recent", limit: 6))?.items ?? []
     }
 
-    private func open(_ list: CarList) {
+    /// On top of what is there now. CarPlay ends an app that stacks more than five; and a second touch may come while the list is
+    /// still on its way.
+    @discardableResult
+    private func open(_ list: CarList) -> Bool {
         let there = screen.templates
+        guard there.count < Self.mostTemplates, (there.last as? CPListTemplate)?.title != list.template.title else { return false }
         opened.removeAll { l in !there.contains { $0 === l.template } }
         opened.append(list)
         list.template.trailingNavigationBarButtons = [CPBarButton(image: UIImage(systemName: "mic.fill") ?? UIImage(), handler: does { $0.model.talk.begin() })]
         screen.pushTemplate(list.template, animated: true) { _, _ in }
+        return true
     }
+
+    private static let mostTemplates = 5
 
     // MARK: "Now Playing"
 
@@ -227,7 +271,7 @@ final class Car: NSObject {
             if there.last === now { return }
             if there.contains(where: { $0 === now }) {
                 screen.pop(to: now, animated: true) { _, _ in }
-            } else {
+            } else if there.count < Self.mostTemplates {
                 screen.pushTemplate(now, animated: true) { _, _ in }
             }
         }
@@ -259,18 +303,19 @@ final class Car: NSObject {
     /// The same conversation as on the phone, wherever it was begun: here, on the steering wheel, or on the phone itself.
     private func followTalk() {
         let t = model.talk
+        askHome(while: t.phase == .working)
         guard t.showing else {
             guard talking else { return }
             talking = false
             voice = nil
             sendAlert = nil
             overlay.show(nil)
-            if model.player.queue.current?.id != before { showNowPlaying() }
+            if music != before.music { showNowPlaying() } else { showWords() }
             return
         }
         if !talking {
             talking = true
-            before = model.player.queue.current?.id
+            before = (music, model.card?.id)
         }
         if t.isListening && !model.settings.autoStop {
             let alert = sendAlert ?? CPAlertTemplate(titleVariants: ["Tap Send when you're done", "I'm listening"], actions: [
@@ -294,6 +339,29 @@ final class Car: NSObject {
         if t === voice?.template { model.talk.cancel() }
     }
 
+    /// When home doesn't answer at all (WireGuard is off, the PC asleep), a request waits for minutes. Nobody should have to on the
+    /// road: when home is silent twice in a row, that's it.
+    private func askHome(while working: Bool) {
+        guard working else {
+            doubt?.cancel()
+            doubt = nil
+            return
+        }
+        guard doubt == nil else { return }
+        doubt = Task { [weak self] in
+            var silent = 0
+            while silent < 2 {
+                if silent == 0 { try? await Task.sleep(nanoseconds: 6_000_000_000) }
+                guard !Task.isCancelled, let self else { return }
+                silent = await self.model.connection.check() ? 0 : silent + 1
+            }
+            guard !Task.isCancelled, let self else { return }
+            let problem = self.model.connection.problem ?? .homeUnreachable
+            self.model.talk.cancel()
+            self.tell(Card(text: problem.errorDescription ?? "", problem: problem))
+        }
+    }
+
     // MARK: messages
 
     /// The DJ's answers are spoken and heard. Only what went wrong comes up on the screen.
@@ -307,10 +375,16 @@ final class Car: NSObject {
                 message(card.text, button: "Play saved songs") { car in Task { await car.playSaved() } }
             }
         } else if card.retry {
-            message(card.text, button: "Try again") { $0.model.sendAgain() }
+            message(card.text, button: "Try again") { car in Task { await car.follow { car.model.sendAgain() } } }
         } else {
             message(card.text)
         }
+    }
+
+    /// The DJ's answer to somebody who has switched its voice off.
+    private func showWords() {
+        guard model.settings.speak == .off, let card = model.card, card.id != before.card, card.problem == nil, !card.fromTalk, !card.text.isEmpty else { return }
+        message(card.text, seconds: 6)
     }
 
     /// An audio app's message has room for one button; CarPlay drops all others. So it goes away by itself, too.
@@ -345,9 +419,8 @@ extension Car: CPNowPlayingTemplateObserver {
     nonisolated func nowPlayingTemplateUpNextButtonTapped(_ nowPlayingTemplate: CPNowPlayingTemplate) {
         Task { @MainActor in
             let list = makeList("Up next")
-            upNext = list
-            refresh()
-            open(list)
+            showQueue(in: list)
+            if open(list) { upNext = list }
         }
     }
 }

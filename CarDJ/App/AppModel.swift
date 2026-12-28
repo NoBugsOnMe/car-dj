@@ -199,7 +199,9 @@ final class AppModel: ObservableObject {
     /// To be seen on the phone, and on the car's own screen (CarPlay). With the app open in the car, iOS counts it as being in
     /// front even while the phone is locked: it may use the microphone.
     private var isOnPhone = false { didSet { updateIdleTimer() } }
-    private var isInCar = false { didSet { updateIdleTimer() } }
+    private var isInCar: Bool { car != nil }
+    /// Which screen that is: after a quick reconnect the new one may come before the old one has gone.
+    private var car: ObjectIdentifier? { didSet { updateIdleTimer() } }
 
     func becameActive() {
         isOnPhone = true
@@ -221,13 +223,17 @@ final class AppModel: ObservableObject {
     }
 
     /// The audio session is left alone here: what is playing in the car goes on until there is something else to hear.
-    func openedInCar() {
-        isInCar = true
+    func openedInCar(_ screen: AnyObject) {
+        car = ObjectIdentifier(screen)
         if settings.isConfigured { lookHome() }
     }
 
-    func closedInCar() {
-        isInCar = false
+    /// `gone`: the car itself, not only Car DJ's place on its screen.
+    func closedInCar(_ screen: AnyObject, gone: Bool = false) {
+        if let car, car != ObjectIdentifier(screen) { return }
+        car = nil
+        // an answer that came now would play over the phone's speaker
+        if gone && !isOnPhone && talk.phase != .idle { talk.cancel() }
         left()
     }
 
@@ -316,10 +322,17 @@ final class AppModel: ObservableObject {
     /// The same for Siri, which waits for the answer and reads it out.
     func askAndWait(_ text: String) async -> String {
         guard settings.isConfigured else { return AppError.notConfigured.errorDescription ?? "" }
+        session.activateForSiri()
         talk.beginWorking(on: text)
         send(Request(text: text, source: "siri"), spoken: false)
         await working?.value
         return card?.text ?? "Done."
+    }
+
+    /// The same without the DJ: what is in the queue.
+    func playForSiri(_ start: @MainActor (Player) -> Void) {
+        session.activateForSiri()
+        start(player)
     }
 
     func sendAgain() {

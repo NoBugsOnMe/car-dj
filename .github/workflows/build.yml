@@ -198,7 +198,7 @@ jobs:
           xcodegen generate
           xcodebuild build-for-testing -project CarDJ.xcodeproj -scheme CarDJ -destination "generic/platform=iOS Simulator" \
             -derivedDataPath dd ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- \
-            CODE_SIGN_ENTITLEMENTS="$PWD/mock/carplay.entitlements" 2>&1 | tee simulator-build.log | grep -E "error:|BUILD" || true
+            2>&1 | tee simulator-build.log | grep -E "error:|BUILD" || true
           grep -q "TEST BUILD SUCCEEDED" simulator-build.log
 
       - name: The car's screens

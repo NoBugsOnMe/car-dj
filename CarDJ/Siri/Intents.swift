@@ -51,7 +51,7 @@ struct ResumeIntent: AppIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let player = AppModel.shared.player
         guard let t = player.current else { return .result(dialog: "Nothing to go on with. Ask the DJ for something.") }
-        player.play()
+        AppModel.shared.playForSiri { $0.play() }
         return .result(dialog: IntentDialog(stringLiteral: t.known ? "\(t.title), by \(t.artist)." : "Here you go."))
     }
 }
@@ -75,7 +75,7 @@ struct NextIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        AppModel.shared.player.next()
+        AppModel.shared.playForSiri { $0.next() }
         return .result()
     }
 }

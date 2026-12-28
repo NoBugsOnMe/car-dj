@@ -64,10 +64,11 @@ final class CarRowTests: XCTestCase {
         XCTAssertEqual(paused[0].rows[1].cover, "c")
 
         let away = CarLists.forYou(.init(problem: .homeUnreachable, saved: 1200))
-        XCTAssertEqual(away[0].title, "Can't reach home")
-        XCTAssertEqual(away[0].rows.map(\.action), [.playSaved, .checkConnection])
-        XCTAssertTrue(away[0].rows[0].detail.hasSuffix(" on this phone"))
-        XCTAssertEqual(CarLists.forYou(.init(problem: .noNetwork))[0].rows.map(\.action), [.checkConnection], "nothing saved, nothing to offer")
+        XCTAssertEqual(away[0].rows.map(\.action), [.talk], "stays where it is")
+        XCTAssertEqual(away[1].title, "Can't reach home")
+        XCTAssertEqual(away[1].rows.map(\.action), [.playSaved, .checkConnection])
+        XCTAssertTrue(away[1].rows[0].detail.hasSuffix(" on this phone"))
+        XCTAssertEqual(CarLists.forYou(.init(problem: .noNetwork))[1].rows.map(\.action), [.checkConnection], "nothing saved, nothing to offer")
     }
 
     func testLibrary() throws {
@@ -100,6 +101,14 @@ final class CarRowTests: XCTestCase {
         XCTAssertEqual(s.map(\.title), ["Recently added", "A", "B", "Z", "#"])
         XCTAssertEqual(s.map(\.letter), [nil, "A", "B", "Z", "#"])
         XCTAssertEqual(s.dropFirst().flatMap(\.rows).map(\.title), many.map(\.title), "in the DJ's order, nothing lost")
+
+        let tooMany = CarLists.all(many, new: [item("Zebra")], limit: 28)
+        XCTAssertEqual(tooMany.map(\.title), ["Recently added", "A to Z"], "more than fit into a list in the car: only the letters")
+        XCTAssertEqual(tooMany[1].rows.map(\.title), ["A", "B", "Z", "#"])
+        XCTAssertEqual(tooMany[1].rows.map(\.detail), ["13", "13", "1", "1"])
+        XCTAssertTrue(tooMany[1].rows.allSatisfy(\.opens))
+        XCTAssertEqual(tooMany[1].rows.flatMap { row -> [Item] in if case .open(_, let part) = row.action { return part } else { return [] } }, many)
+        for l in "abcdefghijklmnopqrstuvwxyz" { XCTAssertNotNil(UIImage(systemName: "\(l).circle.fill"), "\(l)") }
     }
 
     func testUpNext() {
