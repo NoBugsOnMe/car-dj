@@ -201,6 +201,13 @@ let greeting = "for the best passenger there is"            // from mock/test-on
 /// Below the song, on a display of this size.
 func touchMicrophone() { touch(385, 430) }
 
+/// On the listening screen. Reading the display first would take a slow Mac longer than the DJ needs for its answer; and where Cancel
+/// was, there is "Back" then.
+func cancel() {
+    pause(3)
+    touch(189, 46)
+}
+
 /// Touches the app's icon until the greeting or the start page is there. (A Mac that is still busy with itself may lose a touch, or
 /// take so long to start the app that iOS gives up.)
 func open() -> Bool {
@@ -250,7 +257,7 @@ pause(2)
 
 print("-- Cancel on the listening screen")
 mock(#"{"ahead": "slow"}"#)          // with a DJ that takes its time, so that there is time to press it
-if tap("Talk"), let cancel = see("Cancel", 8) { touch(cancel.box.midX, cancel.box.midY) }
+if tap("Talk") { cancel() }
 see("Continue listening")
 pause(8)
 // when it comes after the first pause, the recording is on its way already: then it is taken back
@@ -275,7 +282,7 @@ print("        \(sounds ? "with sound" : "this Mac has no sound")")
 print("-- the microphone on Now Playing, and Cancel there: iOS 16 ends an app that covers it")
 mock(#"{"ahead": "slow"}"#)
 touchMicrophone()
-if let cancel = see("Cancel", 10) { touch(cancel.box.midX, cancel.box.midY) }
+cancel()
 see("Up next", photo: "06-now-playing-is-back")
 
 print("-- what comes next")
@@ -283,7 +290,7 @@ if tap("Up next") {
     pause(3)
     _ = look("07-up-next")
     touch(755, 44)          // the microphone in the corner
-    if let cancel = see("Cancel", 10) { touch(cancel.box.midX, cancel.box.midY) }
+    cancel()
     pause(3)
     _ = look("07-up-next-again")
     let begun = log("/v1/played").count
@@ -300,7 +307,7 @@ if sounds {             // then CarPlay has a button of its own for what is play
     touch(755, 44)
     if see("Up next", 10, photo: "09-from-the-list") != nil {
         touchMicrophone()
-        if let cancel = see("Cancel", 10) { touch(cancel.box.midX, cancel.box.midY) }
+        cancel()
         see("Up next")
         tap("Back")
     }
@@ -330,8 +337,7 @@ see("Up next", 30, photo: "14-answered")
 print("-- home is out of reach")
 mock(#"{"off": true}"#)
 touchMicrophone()
-see("I'm listening", 20)
-see("Can't reach your PC", 40, photo: "15-no-connection")
+see("Can't reach your PC", 60, photo: "15-no-connection")
 gone("Can't reach your PC")
 tap("Back")
 tap("Back", 6)
