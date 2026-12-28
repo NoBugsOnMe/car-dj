@@ -1,7 +1,8 @@
 #!/bin/bash
 # Runs the tests on one simulated phone:  mock/test-on.sh "iPhone 14" 16.4 [xcodebuild arguments, e.g. -only-testing:…]
 # Needs: xcodebuild build-for-testing into dd/, and mock/server.py running. Pictures end up in shots/<phone> iOS <version>/.
-# With CARPLAY=1 the phone is connected to a car's screen; dd/ then has to be built with signing, which gives the app the entitlement for that.
+# With CARPLAY=1 the phone is connected to a car's display instead, and ./drive (from mock/drive.swift) goes through the app's screens
+# there; dd/ then has to be built with signing, which gives the app the entitlement for that.
 set -uo pipefail
 phone=$1 ios=$2
 shift 2
@@ -28,35 +29,20 @@ if [ "${CARPLAY:-}" = 1 ]; then
 {"CARDJ_DJ_URL": "http://127.0.0.1:8095", "CARDJ_ND_URL": "http://127.0.0.1:4533", "CARDJ_USER": "listener", "CARDJ_PASSWORD": "secret",
  "CARDJ_TOKEN": "mock-token", "CARDJ_FAKE_MIC": "1", "CARDJ_CAR_GREETING": "for the best passenger there is"}
 EOF
-  busy() { echo "== $1 ($(sysctl -n vm.loadavg))"; top -l 2 -n 12 -o cpu -stats command,cpu | tail -12; }
-  busy "before the car"
-  bash mock/carplay.sh "$udid" || { xcrun simctl delete "$udid"; exit 1; }
-  busy "the car is connected"
-  export TEST_RUNNER_CARDJ_CARPLAY=1
-  xcrun simctl spawn "$udid" log stream --level debug --style compact --predicate \
-    '(process == "CarDJ" AND (subsystem == "com.cardj.app" OR messageType == error OR messageType == fault)) OR (process CONTAINS "CarPlay" AND (messageType == error OR messageType == fault))' \
-    > logs/system.log 2>&1 &
   mkdir -p "shots/$name"
-  xcrun simctl io "$udid" screenshot --display=external "shots/$name/car-before.png" || true
-  screencapture -x "shots/$name/desktop.png" || true
-  uptime
-  if [ -x ./drive ]; then
-    ./drive "$udid" "shots/$name" 2>&1 | tee "$log"
-    result=${PIPESTATUS[0]}
-    screencapture -x "shots/$name/desktop-after.png" || true
-    cp ~/Library/Logs/DiagnosticReports/CarDJ*.ips logs/ 2> /dev/null || true
-    exit "$result"
-  fi
-  (for i in $(seq 60); do
-    sleep 20
-    for s in internal external; do xcrun simctl io "$udid" screenshot --display=$s "shots/$name/during-$(printf %02d "$i")-$s.png"; done
-  done) > /dev/null 2>&1 &
+  bash mock/carplay.sh "$udid" && ./drive "$udid" "shots/$name" 2>&1 | tee "$log"
+  passed=${PIPESTATUS[0]}
+  xcrun simctl spawn "$udid" log show --last 30m --style compact --predicate \
+    'subsystem == "com.cardj.app" OR (process == "CarDJ" AND messageType == fault) OR (process CONTAINS "CarPlayTemplate" AND messageType == fault)' > logs/system.log 2>&1
+  screencapture -x "shots/$name/desktop.png"
+  cp ~/Library/Logs/DiagnosticReports/CarDJ*.ips logs/ 2> /dev/null
+  xcrun simctl delete "$udid"
+  exit "$passed"
 fi
 xcodebuild test-without-building -project CarDJ.xcodeproj -scheme CarDJ -destination "id=$udid" -derivedDataPath dd \
   -resultBundlePath "$result" CODE_SIGNING_ALLOWED=NO "$@" 2>&1 | tee "$log" \
   | grep --line-buffered -E "error:|Test Case.*(passed|failed|skipped)|Executed|TEST" || true
 cp ~/Library/Logs/DiagnosticReports/CarDJ*.ips logs/ 2> /dev/null || true
 python3 mock/screenshots.py "$result" "shots/$name"
-[ "${CARPLAY:-}" = 1 ] && cp raw/*.txt logs/
 xcrun simctl delete "$udid"
 grep -q "TEST EXECUTE SUCCEEDED" "$log"

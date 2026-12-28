@@ -47,8 +47,9 @@ At the same time the tests run on three simulated phones with iOS 16.4, from the
 * `Tests/UI`: a walk through every screen, upright, sideways and with very large text, against `mock/server.py`: a stand-in
   for the computer at home with invented artists, generated covers and generated music. The pictures are the artifacts
   `screenshots …` of each run.
-* `CarWalkTests` does the same on a simulated car's screen, in a job of its own (`CarPlay …`). Only the Simulator's menu can switch
-  that screen on (`mock/carplay.sh`), so a hiccup there doesn't fail the build.
+* `mock/drive.swift` does the same on a simulated car's display, in a job of its own (`CarPlay …`). It reads the display and clicks on
+  it; Xcode's tests don't run while one is connected. Only the Simulator's menu can switch it on (`mock/carplay.sh`), so a hiccup there
+  doesn't fail the build.
 
 Changes go to the branch `next` first. It builds and tests everything and publishes nothing; its app is the artifact
 `CarDJ-ipa`. A push to `main` runs the same and publishes the build as the release **latest**.

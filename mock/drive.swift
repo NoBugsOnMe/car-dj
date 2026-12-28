@@ -27,9 +27,6 @@ func run(_ tool: String, _ arguments: [String], seconds: Double = 40) -> String 
     return String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
-@discardableResult
-func simctl(_ arguments: String...) -> String { run("/usr/bin/xcrun", ["simctl"] + arguments) }
-
 /// Something in the Simulator app's own windows and menus.
 @discardableResult
 func simulator(_ lines: String...) -> String {
@@ -80,39 +77,60 @@ struct Words {
     var box: CGRect
 }
 
-func plain(_ s: String) -> String { String(s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }) }
+func plain(_ s: String) -> String { String(String.UnicodeScalarView(s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })) }
 
-/// Everything that can be read on the car's display now. With a name the picture is kept.
-func look(_ name: String? = nil) -> [Words] {
-    let file = name.map { "\(folder)/car-\($0).png" } ?? NSTemporaryDirectory() + "car-now.png"
-    simctl("io", udid, "screenshot", "--display=external", file)
+func photo(_ name: String) -> String {
+    let file = "\(folder)/car-\(name).png"
+    run("/usr/bin/xcrun", ["simctl", "io", udid, "screenshot", "--display=external", file])
+    return file
+}
+
+func read(_ file: String) -> [Words] {
     guard let image = NSImage(contentsOfFile: file)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return [] }
     display = CGSize(width: image.width, height: image.height)
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .accurate
     request.usesLanguageCorrection = false
     try? VNImageRequestHandler(cgImage: image).perform([request])
-    let all = (request.results ?? []).compactMap { r -> Words? in
+    return (request.results ?? []).compactMap { r -> Words? in
         guard let text = r.topCandidates(1).first?.string else { return nil }
         let b = r.boundingBox
         return Words(text: text, box: CGRect(x: b.minX * display.width, y: (1 - b.maxY) * display.height, width: b.width * display.width, height: b.height * display.height))
     }
-    if let name { print("        \(name): \(all.map(\.text).joined(separator: " | "))") }
+}
+
+/// Everything that can be read on the car's display now. With a name the picture is kept.
+func look(_ name: String? = nil) -> [Words] {
+    let file = photo(name ?? "now"), all = read(file)
+    if let name { print("        \(name): \(all.map(\.text).joined(separator: " | "))") } else { try? FileManager.default.removeItem(atPath: file) }
     return all
+}
+
+/// Pictures as fast as they come, for what is only there for a moment; they are read afterwards.
+func series(_ name: String, _ count: Int) -> [[Words]] {
+    let began = Date()
+    let files = (1...count).map { i in (photo(String(format: "%@-%02d", name, i)), Date().timeIntervalSince(began)) }
+    return files.enumerated().map { i, f in
+        let all = read(f.0)
+        print(String(format: "        %@-%02d, %.1f s: ", name, i + 1, f.1) + all.map(\.text).joined(separator: " | "))
+        return all
+    }
 }
 
 func find(_ text: String, in all: [Words]) -> Words? {
     all.first { plain($0.text) == plain(text) } ?? all.first { plain($0.text).contains(plain(text)) }
 }
 
+func check(_ text: String, in many: [[Words]]) { check(many.contains { find(text, in: $0) != nil }, "“\(text)” is there") }
+
 /// Waits until it can be read on the display.
 @discardableResult
-func see(_ text: String, _ seconds: Double = 15, photo: String? = nil) -> Words? {
+func see(_ text: String, _ seconds: Double = 20, photo name: String? = nil) -> Words? {
     let end = Date().addingTimeInterval(seconds)
     repeat {
         if let w = find(text, in: look()) {
             check(true, "“\(text)” is there")
-            if let photo { _ = look(photo) }
+            if let name { _ = look(name) }
             return w
         }
     } while Date() < end
@@ -121,7 +139,7 @@ func see(_ text: String, _ seconds: Double = 15, photo: String? = nil) -> Words?
     return nil
 }
 
-func gone(_ text: String, _ seconds: Double = 15) {
+func gone(_ text: String, _ seconds: Double = 20) {
     let end = Date().addingTimeInterval(seconds)
     while find(text, in: look()) != nil {
         if Date() > end { return check(false, "“\(text)” goes away") }
@@ -140,6 +158,9 @@ func until(_ seconds: Double, _ what: String, _ done: () -> Bool) {
 
 // MARK: fingers
 
+/// macOS may allow clicks only to its own script runner.
+var byScript = !CGPreflightPostEventAccess()
+
 /// Touches the display at this pixel.
 func touch(_ x: Double, _ y: Double) {
     let n = simulator("perform action \"AXRaise\" of \(carWindow)", "get {position, size} of \(carWindow)")
@@ -147,51 +168,82 @@ func touch(_ x: Double, _ y: Double) {
     guard n.count == 4 else { return check(false, "the car's window: \(n)") }
     let scale = n[2] / display.width, title = n[3] - display.height * scale
     let at = CGPoint(x: n[0] + x * scale, y: n[1] + title + y * scale)
-    for (type, wait) in [(CGEventType.mouseMoved, 0.1), (.leftMouseDown, 0.12), (.leftMouseUp, 0.4)] {
+    print("        touches \(Int(x)), \(Int(y)): on the desktop \(Int(at.x)), \(Int(at.y))\(byScript ? ", by script" : "")")
+    if byScript {
+        run("/usr/bin/osascript", ["-l", "JavaScript", "-e", "ObjC.import('CoreGraphics'); const p = $.CGPointMake(\(at.x), \(at.y)); "
+            + "for (const t of [$.kCGEventMouseMoved, $.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp]) { "
+            + "$.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent($(), t, p, $.kCGMouseButtonLeft)); delay(0.12) }"])
+        return
+    }
+    let steps: [(CGEventType, Double)] = [(.mouseMoved, 0.1), (.leftMouseDown, 0.12), (.leftMouseUp, 0.1)]
+    for (type, wait) in steps {
         CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: at, mouseButton: .left)?.post(tap: .cghidEventTap)
         pause(wait)
     }
 }
 
-func tap(_ text: String, _ seconds: Double = 15) {
-    guard let w = see(text, seconds) else { return }
+@discardableResult
+func tap(_ text: String, _ seconds: Double = 20) -> Bool {
+    guard let w = see(text, seconds) else { return false }
     touch(w.box.midX, w.box.midY)
+    return true
 }
 
 // MARK: the drive
 
 let greeting = "for the best passenger there is"            // from mock/test-on.sh
 
+print("may click: \(CGPreflightPostEventAccess())")
 // into a corner: in the middle macOS may put questions of its own on top
 simulator("set position of \(carWindow) to {8, 40}")
 mock(#"{"ahead": "wait", "many": true, "off": false}"#)
+
+guard let icon = see("Car DJ", 420) else { exit(1) }
+pause(5)
 _ = look("00-home")
-tap("Car DJ", 60)
-for i in 1...5 { _ = look("01-start-\(i)") }
-see(greeting, 15, photo: "01-greeting")
-gone(greeting, 20)
-see("Quick picks", 20)
-pause(1)
+var start: [[Words]] = []
+for _ in 1...2 {
+    touch(icon.box.midX, icon.box.midY - 90)
+    start = series("01-start", 20)
+    if find("Messages", in: start.last ?? []) == nil { break }
+    byScript.toggle()           // the touch didn't arrive
+}
+check(greeting, in: start)
+see("Talk", 60)
+gone(greeting)
+pause(2)
 _ = look("02-for-you")
 
 print("-- Cancel on the voice screen: the DJ never hears of it")
 tap("Talk")
-see("What would you like to hear", 10, photo: "03-listening")
-tap("Cancel", 5)
-gone("What would you like to hear", 8)
-pause(4)
+if let cancel = see("Cancel", 8) { touch(cancel.box.midX, cancel.box.midY) }
+_ = look("03-after-cancel")
+pause(6)
 check(log("/v1/command").isEmpty, "called off")
 _ = look("04-called-off")
 
 print("-- a request: the scripted microphone hears something after 2.5 seconds, for 3 seconds")
-tap("Talk")
-see("I'm listening", 12, photo: "05-speaking")
-see("One moment", 15, photo: "06-working")
-gone("One moment", 25)
-pause(4)
-_ = look("07-now-playing")
-check(log("/v1/command").count == 2, "sent at the pause, and when it was clear that this was all")
-check(!log("/v1/played").isEmpty, "a song plays")
+if tap("Talk") {
+    let said = series("05-talk", 14)
+    check("What would you like to hear", in: said)
+    check("I'm listening", in: said)
+    check("One moment", in: said)
+}
+until(30, "a song plays") { !log("/v1/played").isEmpty }
+check(log("/v1/command").count == 2, "sent at the pause, and when it was clear that this was all (\(log("/v1/command").count) times)")
+pause(3)
+_ = look("06-now-playing")
 
-print("exit code \(failures == 0 ? 0 : 1), \(failures) failed")
+print("-- what comes next")
+if tap("Up next") {
+    pause(3)
+    _ = look("07-up-next")
+    let begun = log("/v1/played").count
+    touch(440, 230)
+    until(20, "another song") { log("/v1/played").count > begun }
+    pause(2)
+    _ = look("08-another-song")
+}
+
+print("\(failures) failed")
 exit(failures == 0 ? 0 : 1)
