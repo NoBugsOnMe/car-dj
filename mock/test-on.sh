@@ -31,7 +31,9 @@ if [ "${CARPLAY:-}" = 1 ]; then
 EOF
   mkdir -p "shots/$name"
   sudo pmset -a displaysleep 0 || true         # a dark display can't be photographed
-  system_profiler SPAudioDataType | grep -v '^$' | head -20
+  # on some of GitHub's Macs the sound stands still
+  sound() { perl -e 'alarm 8; exec @ARGV' afplay /System/Library/Sounds/Ping.aiff; }
+  if sound; then echo "this Mac has sound"; else sudo killall coreaudiod; sleep 4; sound && echo "this Mac has sound now" || echo "this Mac has no sound"; fi
   bash mock/carplay.sh "$udid" && ./drive "$udid" "shots/$name" 2>&1 | tee "$log"
   passed=${PIPESTATUS[0]}
   xcrun simctl spawn "$udid" log show --last 30m --style compact --predicate \

@@ -201,20 +201,40 @@ let greeting = "for the best passenger there is"            // from mock/test-on
 /// Below the song, on a display of this size.
 func touchMicrophone() { touch(385, 430) }
 
-// into a corner: in the middle macOS may put questions of its own on top
-simulator("set position of \(carWindow) to {8, 40}")
-mock(#"{"ahead": "wait", "many": true, "off": false}"#)
-
-// after it has been connected it takes the display a minute or two to show something
-guard let icon = see("Car DJ", 420) else { exit(1) }
-pause(5)
-_ = look("00-home")
-for _ in 1...2 {
-    touch(icon.box.midX, icon.box.midY - 90)
-    pause(8)
-    if find("Messages", in: look()) == nil { break }
-    byScript.toggle()           // the touch didn't arrive
+/// The home screen is left as soon as a touch on the app's icon arrives.
+func open() -> Bool {
+    // into a corner: in the middle macOS may put questions of its own on top
+    simulator("set position of \(carWindow) to {8, 40}")
+    // after it has been connected it takes the display a minute or two to show something
+    guard let icon = see("Car DJ", 420) else { return false }
+    pause(5)
+    _ = look("00-home")
+    for _ in 1...2 {
+        touch(icon.box.midX, icon.box.midY - 90)
+        for _ in 1...4 {
+            pause(3)
+            if find("Messages", in: look()) == nil { return true }
+        }
+        byScript.toggle()
+    }
+    return false
 }
+
+func externalDisplay(_ entry: String) {
+    simulator("click menu item \"\(entry)\" of menu 1 of menu item \"External Displays\" of menu 1 of menu bar item \"I/O\" of menu bar 1")
+    pause(10)
+}
+
+mock(#"{"ahead": "wait", "many": true, "off": false}"#)
+var opened = open()
+if !opened {
+    print("        the touches don't arrive: once more with the display connected anew")
+    externalDisplay("Disabled")
+    externalDisplay("CarPlay")
+    opened = open()
+}
+check(opened, "a touch on the icon opens the app")
+guard opened else { exit(1) }           // some of GitHub's Macs swallow them all
 see(greeting, 60, photo: "01-greeting")
 gone(greeting, 40)
 see("Continue listening", photo: "02-for-you")
@@ -224,13 +244,15 @@ _ = look("03-for-you-below")
 touch(757, 200)
 pause(2)
 
-print("-- Cancel on the listening screen: the DJ never hears of it")
+print("-- Cancel on the listening screen")
+mock(#"{"ahead": "slow"}"#)          // with a DJ that takes its time, so that there is time to press it
 if tap("Talk"), let cancel = see("Cancel", 8) { touch(cancel.box.midX, cancel.box.midY) }
 see("Continue listening")
-pause(6)
-// on a slow Mac Cancel may come after the first pause, when the recording is on its way already: then it is taken back
-check(log("/v1/command").isEmpty || !log("/v1/forget").isEmpty, "called off (\(log("/v1/command").count) sent, \(log("/v1/forget").count) taken back)")
-let sent = log("/v1/command").count
+pause(8)
+// when it comes after the first pause, the recording is on its way already: then it is taken back
+check(log("/v1/played").isEmpty, "called off: nothing plays")
+check(log("/v1/command").isEmpty || !log("/v1/forget").isEmpty, "the DJ hears nothing of it, or that it doesn't count (\(log("/v1/command").count) sent)")
+mock(#"{"ahead": "wait"}"#)
 
 print("-- a request: the scripted microphone hears something after 2.5 seconds, for 3 seconds")
 if tap("Talk") {
@@ -239,7 +261,7 @@ if tap("Talk") {
     check("I'm listening", in: said)
 }
 until(40, "a song plays") { !log("/v1/played").isEmpty }
-check(log("/v1/command").count == sent + 2, "sent at the pause, and when it was clear that this was all (\(log("/v1/command").count - sent) times)")
+check(log("/v1/command").count == 2, "sent at the pause, and when it was clear that this was all (\(log("/v1/command").count) times)")
 see("Up next")
 // some of GitHub's Macs have no sound: then the song doesn't get anywhere, and CarPlay doesn't show it
 pause(6)
@@ -247,6 +269,7 @@ let sounds = look("05-now-playing").count > 5
 print("        \(sounds ? "with sound" : "this Mac has no sound")")
 
 print("-- the microphone on Now Playing, and Cancel there: iOS 16 ends an app that covers it")
+mock(#"{"ahead": "slow"}"#)
 touchMicrophone()
 if let cancel = see("Cancel", 10) { touch(cancel.box.midX, cancel.box.midY) }
 see("Up next", photo: "06-now-playing-is-back")

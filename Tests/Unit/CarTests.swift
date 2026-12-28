@@ -169,6 +169,8 @@ final class CarOverlayTests: XCTestCase {
     /// Does what it is told as soon as the test says `go`.
     private final class Stage: CarStage {
         var calls: [String] = [], isCovered = false, refuses = false, isOnNowPlaying = false
+        /// Somebody presses Cancel before the car has said that it is ready.
+        var isClosedAtOnce = false
         private var open: [() -> Void] = []
 
         func leaveNowPlaying(done: @escaping @MainActor (Bool) -> Void) {
@@ -180,16 +182,19 @@ final class CarOverlayTests: XCTestCase {
             }
         }
 
-        func returnToNowPlaying() {
-            calls.append("back to Now Playing")
-            isOnNowPlaying = true
+        func goToNowPlaying(done: @escaping @MainActor () -> Void) {
+            calls.append("Now Playing")
+            open.append {
+                self.isOnNowPlaying = true
+                done()
+            }
         }
 
         func present(_ t: CPTemplate, animated: Bool, done: @escaping @MainActor (Bool) -> Void) {
             XCTAssertFalse(isOnNowPlaying, "iOS 16 ends the app")
             calls.append((t as? CPAlertTemplate)?.titleVariants.first ?? "?")
             open.append {
-                if !self.refuses { self.isCovered = true }
+                if !self.refuses { self.isCovered = !self.isClosedAtOnce }
                 done(!self.refuses)
             }
         }
@@ -243,18 +248,22 @@ final class CarOverlayTests: XCTestCase {
         XCTAssertFalse(stage.isCovered)
     }
 
-    func testTheListsMoveWhenTheyAreFree() {
+    func testNowPlayingWaitsForItsTurn() {
         let o = CarOverlay(stage)
-        var moved = 0
-        o.whenGone { moved += 1 }
-        XCTAssertEqual(moved, 1, "nothing is in the way")
         o.show(talk)
         stage.go()
         o.show(nil)
-        o.whenGone { moved += 1 }
-        XCTAssertEqual(moved, 1)
+        o.showNowPlaying()
+        XCTAssertEqual(stage.calls, ["talk", "away"], "CarPlay can't change the lists before")
         stage.go()
-        XCTAssertEqual(moved, 2)
+        XCTAssertEqual(stage.calls, ["talk", "away", "Now Playing"])
+        o.show(greeting)
+        o.show(nil)
+        stage.go()
+        o.showNowPlaying()
+        stage.go()
+        XCTAssertTrue(stage.isOnNowPlaying)
+        XCTAssertNil(o.shown)
     }
 
     /// iOS 16 ends the app when anything but a list covers "Now Playing".
@@ -266,23 +275,34 @@ final class CarOverlayTests: XCTestCase {
         stage.go()
         o.show(greeting)
         stage.go()
-        XCTAssertEqual(stage.calls, ["leaves Now Playing", "talk", "away", "greeting"], "one after the other, Now Playing doesn't come up between them")
-        var moved = 0
-        o.whenGone { moved = self.stage.isOnNowPlaying ? 1 : 2 }
+        XCTAssertEqual(stage.calls, ["leaves Now Playing", "talk", "away", "greeting"], "Now Playing doesn't come up between two of them")
         o.show(nil)
         stage.go()
-        XCTAssertEqual(stage.calls.suffix(2), ["away", "back to Now Playing"])
-        XCTAssertEqual(moved, 1, "it is back before anything else happens to the lists")
+        XCTAssertEqual(stage.calls.suffix(2), ["away", "Now Playing"], "and comes back at the end")
 
         o.show(talk)
         o.show(nil)
         stage.go()
-        XCTAssertEqual(stage.calls.suffix(2), ["leaves Now Playing", "back to Now Playing"], "called off at once")
+        XCTAssertEqual(stage.calls.suffix(2), ["leaves Now Playing", "Now Playing"], "called off at once")
         o.show(talk)
         stage.go()
         stage.isCovered = false
         o.disappeared(talk)
-        XCTAssertEqual(stage.calls.last, "back to Now Playing", "after Cancel, too")
+        o.show(greeting)
+        XCTAssertEqual(stage.calls.last, "Now Playing", "after Cancel, too")
+        stage.go()
+        XCTAssertEqual(stage.calls.suffix(2), ["leaves Now Playing", "greeting"], "what comes meanwhile waits until it is there")
+    }
+
+    func testCancelWasQuicker() {
+        let o = CarOverlay(stage)
+        var closed = 0
+        o.onClosed = { _ in closed += 1 }
+        stage.isClosedAtOnce = true
+        o.show(talk)
+        stage.go()
+        XCTAssertEqual(closed, 1, "nobody goes on listening without a screen")
+        XCTAssertNil(o.shown)
     }
 
     func testCancelInTheCar() {

@@ -146,7 +146,7 @@ final class Car: NSObject {
         case .talk: model.talk.begin()
         case .resume:
             model.player.play()
-            showNowPlaying()
+            overlay.showNowPlaying()
         case .ask(let words): await follow { model.ask(words, source: "pick") }
         case .play(let item): await follow { model.play(item) }
         case .browse(let kind): await browse(kind)
@@ -157,7 +157,7 @@ final class Car: NSObject {
         case .jump(let id):
             guard let i = model.player.queue.entries.firstIndex(where: { $0.id == id }) else { return }
             model.player.play(at: i)
-            showNowPlaying()
+            overlay.showNowPlaying()
         case .playSaved: await playSaved()
         case .checkConnection: await model.connection.check()
         }
@@ -171,13 +171,13 @@ final class Car: NSObject {
         let old = music
         request()
         while model.talk.phase == .working, music == old { try? await Task.sleep(nanoseconds: 50_000_000) }
-        if music != old { showNowPlaying() }
+        if music != old { overlay.showNowPlaying() }
     }
 
     private func playSaved() async {
         let old = music
         await model.playSavedSongs()
-        if music != old { showNowPlaying() }
+        if music != old { overlay.showNowPlaying() }
     }
 
     private func browse(_ kind: Item.Kind) async {
@@ -259,18 +259,6 @@ final class Car: NSObject {
 
     // MARK: "Now Playing"
 
-    private func showNowPlaying() {
-        overlay.whenGone { [weak self] in
-            guard let screen = self?.screen else { return }
-            let now = CPNowPlayingTemplate.shared, there = screen.templates
-            if there.last === now { return }
-            if there.contains(where: { $0 === now }) {
-                screen.pop(to: now, animated: true) { _, _ in }
-            } else if there.count < mostTemplates {
-                screen.pushTemplate(now, animated: true) { _, _ in }
-            }
-        }
-    }
 
     /// The microphone and the heart below the song.
     private func showButtons() {
@@ -305,7 +293,7 @@ final class Car: NSObject {
             voice = nil
             sendAlert = nil
             overlay.show(nil)
-            if music != before.music { showNowPlaying() } else { showWords() }
+            if music != before.music { overlay.showNowPlaying() } else { showWords() }
             return
         }
         if !talking {

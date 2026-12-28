@@ -1,15 +1,16 @@
 import CarPlay
 
-/// The part of CarPlay's screen that lies over the lists. The tests use a scripted one.
+/// CarPlay's screen, as far as the overlay needs it. The tests use a scripted one.
 @MainActor
 protocol CarStage: AnyObject {
     /// `done(false)`: CarPlay refused.
     func present(_ t: CPTemplate, animated: Bool, done: @escaping @MainActor (Bool) -> Void)
     func dismiss(done: @escaping @MainActor () -> Void)
     var isCovered: Bool { get }
-    /// "Now Playing" makes room. `done(true)`: it was there, and wants to come back.
+    /// "Now Playing" makes room. `done(true)`: it was there.
     func leaveNowPlaying(done: @escaping @MainActor (Bool) -> Void)
-    func returnToNowPlaying()
+    /// "Now Playing" on top of the lists; back to it when something lies on it already ("Up next").
+    func goToNowPlaying(done: @escaping @MainActor () -> Void)
 }
 
 /// CarPlay ends an app that stacks more screens than this.
@@ -17,24 +18,6 @@ let mostTemplates = 5
 
 extension CPInterfaceController: CarStage {
     @MainActor private var isOnNowPlaying: Bool { topTemplate === CPNowPlayingTemplate.shared || templates.last === CPNowPlayingTemplate.shared }
-
-    /// iOS 16 ends an app that puts anything but a list on top of "Now Playing", even the listening screen or a message.
-    func leaveNowPlaying(done: @escaping @MainActor (Bool) -> Void) { leave(tries: 4, left: false, done: done) }
-
-    @MainActor private func leave(tries: Int, left: Bool, done: @escaping @MainActor (Bool) -> Void) {
-        guard isOnNowPlaying, tries > 0 else { return done(left) }
-        popTemplate(animated: false) { ok, _ in
-            Task { @MainActor in
-                if !ok { try? await Task.sleep(nanoseconds: 300_000_000) }      // it may still be on its way in
-                self.leave(tries: tries - 1, left: left || ok, done: done)
-            }
-        }
-    }
-
-    func returnToNowPlaying() {
-        guard !isOnNowPlaying, templates.count < mostTemplates else { return }
-        pushTemplate(CPNowPlayingTemplate.shared, animated: true) { _, _ in }
-    }
 
     func present(_ t: CPTemplate, animated: Bool, done: @escaping @MainActor (Bool) -> Void) {
         guard !isOnNowPlaying else { return done(false) }           // better not to be seen than to end the app
@@ -46,10 +29,47 @@ extension CPInterfaceController: CarStage {
     }
 
     var isCovered: Bool { presentedTemplate != nil }
+
+    /// iOS 16 ends an app that puts anything but a list on top of "Now Playing", even the listening screen or a message.
+    func leaveNowPlaying(done: @escaping @MainActor (Bool) -> Void) {
+        guard isOnNowPlaying else { return done(false) }
+        leave(tries: 5) { done(!self.isOnNowPlaying) }
+    }
+
+    @MainActor private func leave(tries: Int, done: @escaping @MainActor () -> Void) {
+        guard isOnNowPlaying, tries > 0 else { return done() }
+        popTemplate(animated: false) { ok, _ in self.soon(after: ok) { self.leave(tries: tries - 1, done: done) } }
+    }
+
+    func goToNowPlaying(done: @escaping @MainActor () -> Void) { enter(tries: 5, done: done) }
+
+    @MainActor private func enter(tries: Int, done: @escaping @MainActor () -> Void) {
+        let now = CPNowPlayingTemplate.shared, there = templates
+        guard !isOnNowPlaying, tries > 0 else { return done() }
+        let next: (Bool, Error?) -> Void = { ok, _ in
+            self.soon(after: ok) { ok ? done() : self.enter(tries: tries - 1, done: done) }
+        }
+        if there.contains(where: { $0 === now }) {
+            pop(to: now, animated: true, completion: next)
+        } else if there.count < mostTemplates {
+            pushTemplate(now, animated: true, completion: next)
+        } else {
+            done()
+        }
+    }
+
+    /// CarPlay refuses a change while the last one is still moving: a little later, then.
+    private func soon(after ok: Bool, _ next: @escaping @MainActor () -> Void) {
+        Task { @MainActor in
+            if !ok { try? await Task.sleep(nanoseconds: 400_000_000) }
+            next()
+        }
+    }
 }
 
 /// What lies over the lists: the greeting, the listening screen, or a message. CarPlay shows one at a time and needs a moment for
-/// every change, so they are made one after the other, and only the last wish counts.
+/// every change, so they are made one after the other, and only the last wish counts. "Now Playing" can't be covered, so it goes away
+/// for that long.
 @MainActor
 final class CarOverlay {
     var onShown: ((CPTemplate) -> Void)?
@@ -60,12 +80,11 @@ final class CarOverlay {
     private let patience: Double
     private var wanted: CPTemplate?
     private(set) var shown: CPTemplate?
+    /// "Now Playing" is to be on top once nothing lies over the lists.
+    private var wantsNowPlaying = false
     /// The change under way, by number; 0: none.
     private var changing = 0
     private var changes = 0
-    private var then: (() -> Void)?
-    /// "Now Playing" has made room.
-    private var owesNowPlaying = false
     private var timer: Task<Void, Never>?
 
     /// `patience`: seconds after which a change counts as made even if the car hasn't said so.
@@ -88,50 +107,52 @@ final class CarOverlay {
         step(animated: animated)
     }
 
-    /// As soon as nothing lies over the lists: CarPlay can't change them before.
-    func whenGone(_ action: @escaping () -> Void) {
-        then = action
+    func showNowPlaying() {
+        wantsNowPlaying = true
         step()
     }
 
     private func step(animated: Bool = true) {
         guard changing == 0 else { return }
-        guard wanted !== shown else {
-            if shown == nil { free() }
-            return
-        }
-        changes += 1
-        let number = changes, new = shown == nil ? wanted : nil
-        changing = number
-        if let new {
-            stage.leaveNowPlaying { [weak self] left in
-                guard let self else { return }
-                if left { self.owesNowPlaying = true }
-                guard self.changing == number, self.wanted === new else { return self.changed(number, to: nil) }
-                self.stage.present(new, animated: animated) { [weak self] ok in
-                    if !ok, self?.wanted === new { self?.wanted = nil }
-                    self?.changed(number, to: ok ? new : nil)
-                }
-            }
-        } else {
-            stage.dismiss { [weak self] in self?.changed(number, to: nil) }
-        }
-        Task { [weak self, patience] in
-            try? await Task.sleep(nanoseconds: UInt64(patience * 1e9))
-            self?.changed(number, to: new)
+        if wanted !== shown {
+            if shown == nil, let new = wanted { cover(with: new, animated: animated) } else { uncover() }
+        } else if shown == nil, wantsNowPlaying {
+            wantsNowPlaying = false
+            let number = begin(nil)
+            stage.goToNowPlaying { [weak self] in self?.changed(number, to: nil) }
         }
     }
 
-    /// Nothing lies over the lists, and nothing is about to.
-    private func free() {
-        if owesNowPlaying {
-            owesNowPlaying = false
-            stage.returnToNowPlaying()
+    private func cover(with new: CPTemplate, animated: Bool) {
+        let number = begin(new)
+        stage.leaveNowPlaying { [weak self] left in
+            guard let self else { return }
+            if left { self.wantsNowPlaying = true }
+            guard self.changing == number, self.wanted === new else { return self.changed(number, to: nil) }
+            self.stage.present(new, animated: animated) { [weak self] ok in
+                guard let self else { return }
+                if !ok, self.wanted === new { self.wanted = nil }
+                self.changed(number, to: ok ? new : nil)
+                if ok { self.disappeared(new) }         // somebody may have pressed its button before the car was ready
+            }
         }
-        if let action = then {
-            then = nil
-            action()
+    }
+
+    private func uncover() {
+        let number = begin(nil)
+        stage.dismiss { [weak self] in self?.changed(number, to: nil) }
+    }
+
+    /// A change that ends with `t` over the lists.
+    private func begin(_ t: CPTemplate?) -> Int {
+        changes += 1
+        let number = changes
+        changing = number
+        Task { [weak self, patience] in
+            try? await Task.sleep(nanoseconds: UInt64(patience * 1e9))
+            self?.changed(number, to: t)
         }
+        return number
     }
 
     private func changed(_ number: Int, to t: CPTemplate?) {
