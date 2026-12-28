@@ -167,10 +167,25 @@ final class CarRowTests: XCTestCase {
 final class CarOverlayTests: XCTestCase {
     /// Does what it is told as soon as the test says `go`.
     private final class Stage: CarStage {
-        var calls: [String] = [], isCovered = false, refuses = false
+        var calls: [String] = [], isCovered = false, refuses = false, isOnNowPlaying = false
         private var open: [() -> Void] = []
 
+        func leaveNowPlaying(done: @escaping @MainActor (Bool) -> Void) {
+            guard isOnNowPlaying else { return done(false) }
+            calls.append("leaves Now Playing")
+            open.append {
+                self.isOnNowPlaying = false
+                done(true)
+            }
+        }
+
+        func returnToNowPlaying() {
+            calls.append("back to Now Playing")
+            isOnNowPlaying = true
+        }
+
         func present(_ t: CPTemplate, animated: Bool, done: @escaping @MainActor (Bool) -> Void) {
+            XCTAssertFalse(isOnNowPlaying, "iOS 16 ends the app")
             calls.append((t as? CPAlertTemplate)?.titleVariants.first ?? "?")
             open.append {
                 if !self.refuses { self.isCovered = true }
@@ -239,6 +254,34 @@ final class CarOverlayTests: XCTestCase {
         XCTAssertEqual(moved, 1)
         stage.go()
         XCTAssertEqual(moved, 2)
+    }
+
+    /// iOS 16 ends the app when anything but a list covers "Now Playing".
+    func testNowPlayingMakesRoom() {
+        let o = CarOverlay(stage)
+        stage.isOnNowPlaying = true
+        o.show(talk)
+        XCTAssertEqual(stage.calls, ["leaves Now Playing"], "first of all")
+        stage.go()
+        o.show(greeting)
+        stage.go()
+        XCTAssertEqual(stage.calls, ["leaves Now Playing", "talk", "away", "greeting"], "one after the other, Now Playing doesn't come up between them")
+        var moved = 0
+        o.whenGone { moved = self.stage.isOnNowPlaying ? 1 : 2 }
+        o.show(nil)
+        stage.go()
+        XCTAssertEqual(stage.calls.suffix(2), ["away", "back to Now Playing"])
+        XCTAssertEqual(moved, 1, "it is back before anything else happens to the lists")
+
+        o.show(talk)
+        o.show(nil)
+        stage.go()
+        XCTAssertEqual(stage.calls.suffix(2), ["leaves Now Playing", "back to Now Playing"], "called off at once")
+        o.show(talk)
+        stage.go()
+        stage.isCovered = false
+        o.disappeared(talk)
+        XCTAssertEqual(stage.calls.last, "back to Now Playing", "after Cancel, too")
     }
 
     func testCancelInTheCar() {

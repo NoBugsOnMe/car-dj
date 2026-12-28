@@ -238,17 +238,23 @@ if tap("Talk") {
 }
 until(40, "a song plays") { !log("/v1/played").isEmpty }
 check(log("/v1/command").count == 2, "sent at the pause, and when it was clear that this was all (\(log("/v1/command").count) times)")
-see("Up next", photo: "05-now-playing")
-
-print("-- the microphone on Now Playing, and Cancel there")
-touchMicrophone()
-if let cancel = see("Cancel", 10, photo: "06-listening-over-now-playing") { touch(cancel.box.midX, cancel.box.midY) }
 see("Up next")
+until(40, "Now Playing shows the song") { look().count > 5 }
+_ = look("05-now-playing")
+
+print("-- the microphone on Now Playing, and Cancel there: iOS 16 ends an app that covers it")
+touchMicrophone()
+if let cancel = see("Cancel", 10) { touch(cancel.box.midX, cancel.box.midY) }
+see("Up next", photo: "06-now-playing-is-back")
 
 print("-- what comes next")
 if tap("Up next") {
     pause(3)
     _ = look("07-up-next")
+    touch(755, 44)          // the microphone in the corner
+    if let cancel = see("Cancel", 10) { touch(cancel.box.midX, cancel.box.midY) }
+    pause(3)
+    _ = look("07-up-next-again")
     let begun = log("/v1/played").count
     touch(440, 230)
     until(20, "another song") { log("/v1/played").count > begun }
@@ -257,6 +263,8 @@ if tap("Up next") {
 
 print("-- the library")
 tap("Back")
+pause(3)
+_ = look("09-for-you-with-music")
 tap("Library")
 see("DJ Mixes", photo: "09-library")
 tap("Albums")

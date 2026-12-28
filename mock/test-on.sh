@@ -30,11 +30,11 @@ if [ "${CARPLAY:-}" = 1 ]; then
  "CARDJ_TOKEN": "mock-token", "CARDJ_FAKE_MIC": "1", "CARDJ_CAR_GREETING": "for the best passenger there is"}
 EOF
   mkdir -p "shots/$name"
-  caffeinate -dimsu &         # a dark display can't be photographed
+  caffeinate -dimsu -w $$ > /dev/null 2>&1 &         # a dark display can't be photographed
   bash mock/carplay.sh "$udid" && ./drive "$udid" "shots/$name" 2>&1 | tee "$log"
   passed=${PIPESTATUS[0]}
   xcrun simctl spawn "$udid" log show --last 30m --style compact --predicate \
-    'subsystem == "com.cardj.app" OR (process == "CarDJ" AND messageType == fault) OR (process CONTAINS "CarPlayTemplate" AND messageType == fault)' > logs/system.log 2>&1
+    'subsystem == "com.cardj.app" OR (process == "CarDJ" AND (messageType == fault OR messageType == error)) OR (process CONTAINS "CarPlayTemplate" AND messageType == fault)' > logs/system.log 2>&1
   screencapture -x "shots/$name/desktop.png"
   cp ~/Library/Logs/DiagnosticReports/CarDJ*.ips logs/ 2> /dev/null
   xcrun simctl delete "$udid"

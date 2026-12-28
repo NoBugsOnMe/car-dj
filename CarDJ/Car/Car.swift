@@ -252,15 +252,13 @@ final class Car: NSObject {
     @discardableResult
     private func open(_ list: CarList) -> Bool {
         let there = screen.templates
-        guard there.count < Self.mostTemplates, (there.last as? CPListTemplate)?.title != list.template.title else { return false }
+        guard there.count < mostTemplates, (there.last as? CPListTemplate)?.title != list.template.title else { return false }
         opened.removeAll { l in !there.contains { $0 === l.template } }
         opened.append(list)
         list.template.trailingNavigationBarButtons = [CPBarButton(image: UIImage(systemName: "mic.fill") ?? UIImage(), handler: does { $0.model.talk.begin() })]
         screen.pushTemplate(list.template, animated: true) { _, _ in }
         return true
     }
-
-    private static let mostTemplates = 5
 
     // MARK: "Now Playing"
 
@@ -271,7 +269,7 @@ final class Car: NSObject {
             if there.last === now { return }
             if there.contains(where: { $0 === now }) {
                 screen.pop(to: now, animated: true) { _, _ in }
-            } else if there.count < Self.mostTemplates {
+            } else if there.count < mostTemplates {
                 screen.pushTemplate(now, animated: true) { _, _ in }
             }
         }

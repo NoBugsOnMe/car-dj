@@ -7,10 +7,38 @@ protocol CarStage: AnyObject {
     func present(_ t: CPTemplate, animated: Bool, done: @escaping @MainActor (Bool) -> Void)
     func dismiss(done: @escaping @MainActor () -> Void)
     var isCovered: Bool { get }
+    /// "Now Playing" makes room. `done(true)`: it was there, and wants to come back.
+    func leaveNowPlaying(done: @escaping @MainActor (Bool) -> Void)
+    func returnToNowPlaying()
 }
 
+/// CarPlay ends an app that stacks more screens than this.
+let mostTemplates = 5
+
 extension CPInterfaceController: CarStage {
+    private var isOnNowPlaying: Bool { topTemplate === CPNowPlayingTemplate.shared || templates.last === CPNowPlayingTemplate.shared }
+
+    /// iOS 16 ends an app that puts anything but a list on top of "Now Playing", even the listening screen or a message.
+    func leaveNowPlaying(done: @escaping @MainActor (Bool) -> Void) { leave(tries: 4, left: false, done: done) }
+
+    private func leave(tries: Int, left: Bool, done: @escaping @MainActor (Bool) -> Void) {
+        guard isOnNowPlaying, tries > 0 else { return done(left) }
+        popTemplate(animated: false) { ok, e in
+            diary("left Now Playing: \(ok) \(e?.localizedDescription ?? "")")
+            Task { @MainActor in
+                if !ok { try? await Task.sleep(nanoseconds: 300_000_000) }      // it may still be on its way in
+                self.leave(tries: tries - 1, left: left || ok, done: done)
+            }
+        }
+    }
+
+    func returnToNowPlaying() {
+        guard !isOnNowPlaying, templates.count < mostTemplates else { return }
+        pushTemplate(CPNowPlayingTemplate.shared, animated: true) { ok, _ in diary("back to Now Playing: \(ok)") }
+    }
+
     func present(_ t: CPTemplate, animated: Bool, done: @escaping @MainActor (Bool) -> Void) {
+        guard !isOnNowPlaying else { return done(false) }           // better not to be seen than to end the app
         presentTemplate(t, animated: animated) { ok, e in
             diary("presented \(type(of: t)): \(ok) \(e?.localizedDescription ?? "")")
             Task { @MainActor in done(ok) }
@@ -43,6 +71,8 @@ final class CarOverlay {
     private var changing = 0
     private var changes = 0
     private var then: (() -> Void)?
+    /// "Now Playing" has made room.
+    private var owesNowPlaying = false
     private var timer: Task<Void, Never>?
 
     /// `patience`: seconds after which a change counts as made even if the car hasn't said so.
@@ -74,19 +104,21 @@ final class CarOverlay {
     private func step(animated: Bool = true) {
         guard changing == 0 else { return }
         guard wanted !== shown else {
-            if shown == nil, let action = then {
-                then = nil
-                action()
-            }
+            if shown == nil { free() }
             return
         }
         changes += 1
         let number = changes, new = shown == nil ? wanted : nil
         changing = number
         if let new {
-            stage.present(new, animated: animated) { [weak self] ok in
-                if !ok, self?.wanted === new { self?.wanted = nil }
-                self?.changed(number, to: ok ? new : nil)
+            stage.leaveNowPlaying { [weak self] left in
+                guard let self else { return }
+                if left { self.owesNowPlaying = true }
+                guard self.changing == number, self.wanted === new else { return self.changed(number, to: nil) }
+                self.stage.present(new, animated: animated) { [weak self] ok in
+                    if !ok, self?.wanted === new { self?.wanted = nil }
+                    self?.changed(number, to: ok ? new : nil)
+                }
             }
         } else {
             stage.dismiss { [weak self] in self?.changed(number, to: nil) }
@@ -94,6 +126,18 @@ final class CarOverlay {
         Task { [weak self, patience] in
             try? await Task.sleep(nanoseconds: UInt64(patience * 1e9))
             self?.changed(number, to: new)
+        }
+    }
+
+    /// Nothing lies over the lists, and nothing is about to.
+    private func free() {
+        if owesNowPlaying {
+            owesNowPlaying = false
+            stage.returnToNowPlaying()
+        }
+        if let action = then {
+            then = nil
+            action()
         }
     }
 
