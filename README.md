@@ -19,9 +19,11 @@ No addresses, logins or tokens are in this repository; they are entered on the p
 * **Library**: albums, artists, DJ mixes, spoken word, stations, playlists, styles; search; quick picks, your last requests,
   and your own buttons.
 * **Queue**: reorder, remove, play next, save as a playlist.
-* **Sound**: even loudness with a peak limiter (it never distorts), silence between songs skipped.
-* **Dead zones**: the next songs are loaded ahead, and everything you have heard stays on the phone up to a limit you choose.
-  When home can't be reached the app says so and offers those songs.
+* **Sound**: even loudness with a peak limiter (it never distorts), silence between songs skipped. The audio session is only in
+  recording mode while the microphone is open, because in that mode a car with CarPlay plays music over its phone channel.
+  Settings, About shows what the car really gets ("CarPlay, 48 kHz, stereo").
+* **Dead zones**: the next songs are loaded ahead, a broken stream goes on where it stopped, and everything you have heard
+  stays on the phone up to a limit you choose. When home can't be reached the app says so and offers those songs.
 * **Car and lock screen**: title, artist and cover, seeking, 15 / 30 second skips for long items, heart and "never again".
   Optional: two quick presses of Previous on the steering wheel open the microphone; play when the car connects.
 * **Siri and Shortcuts**: "Ask Car DJ for music", "Talk to Car DJ", "Resume", "Next song", "What's playing",
@@ -57,7 +59,7 @@ To try the app in a simulator against the mock server, start `python3 mock/serve
 |---|---|
 | `CarDJ/App` | the app, requests and answers (`AppModel`), the library's start page |
 | `CarDJ/Talk` | microphone, end-of-speech detection, the DJ's voice, sounds |
-| `CarDJ/Audio` | player, queue, loudness and spectrum, songs kept on the phone, audio session |
+| `CarDJ/Audio` | player, queue, streams, loudness and spectrum, songs kept on the phone, audio session |
 | `CarDJ/Net` | the DJ service, Navidrome (Subsonic API), connection state, covers |
 | `CarDJ/UI`, `CarDJ/Siri` | screens; Siri and Shortcuts |
 

@@ -261,8 +261,8 @@ final class Player: ObservableObject {
         wantsPlay = false
         goOnWithMore = false
         av.pause()
-        // nothing was playing yet, so AVPlayer has nothing to report
-        if status == .waiting || status == .loading { setStatus(.paused) }
+        // at once: AVPlayer reports it a moment later, and not at all when nothing was playing yet
+        if queue.current != nil { setStatus(.paused) }
         reportProgress(force: true)
         onChange?()
     }
