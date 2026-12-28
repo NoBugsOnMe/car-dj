@@ -303,7 +303,10 @@ struct ADTSFrames {
         h[4] = UInt8(size >> 3 & 0xFF)
         h[5] = UInt8(size & 7) << 5 | h[5] & 0x1F
         h[6] &= 0xFC                                                    // one block
-        let frame = h + sound
-        return Data((0..<count).map { frame[(from + $0) % size] })
+        // doubled until it is long enough: there can be megabytes of it, and the sound waits
+        var row = Data(h + sound)
+        let at = from % size
+        while row.count < at + count { row.append(row) }
+        return row.subdata(in: at..<at + count)
     }
 }

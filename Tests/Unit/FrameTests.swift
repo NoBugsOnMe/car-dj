@@ -55,5 +55,6 @@ final class FrameTests: XCTestCase {
         XCTAssertEqual(g.take(silence), silence)
         XCTAssertEqual(g.count, 10)
         XCTAssertEqual(f.silence(from: 0, count: 70) + f.silence(from: 70, count: 90), silence, "in any pieces")
+        XCTAssertEqual(f.silence(from: 0, count: 130_000).suffix(100_000), f.silence(from: 30_000, count: 100_000), "and a lot of it")
     }
 }
