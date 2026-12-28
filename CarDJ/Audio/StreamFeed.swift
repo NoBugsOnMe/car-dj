@@ -30,6 +30,7 @@ final class StreamFeed: NSObject, @unchecked Sendable {
     private let reader: FileHandle
     private var frames = ADTSFrames()
     private var stored = 0
+    private var firstData: Date?
     private var session: URLSession?
     private var task: URLSessionDataTask?
     private var requests: [AVAssetResourceLoadingRequest] = []
@@ -88,6 +89,8 @@ final class StreamFeed: NSObject, @unchecked Sendable {
 
     /// Bytes that have arrived.
     var received: Int { queue.sync { stored } }
+    /// When the first of them came.
+    var began: Date? { queue.sync { firstData } }
 
     /// Where the listener is, in seconds since the beginning of the stream.
     func heard(_ p: Double) {
@@ -123,6 +126,7 @@ final class StreamFeed: NSObject, @unchecked Sendable {
         } catch {
             return fail(error)          // the phone is full
         }
+        if firstData == nil { firstData = Date() }
         stored += whole.count
         retries = 0
         serve()

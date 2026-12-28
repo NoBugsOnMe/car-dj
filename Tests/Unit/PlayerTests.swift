@@ -195,8 +195,18 @@ final class StreamTests: SoundCase {
     }
 
     func testSongsOneAfterTheOther() async {
+        var steps: (data: Date?, ready: Date?, playing: Date?)?
+        player.onSound = { [weak p = player] in steps = p?.steps }
+        let asked = Date()
         player.start(tracks(3, start: 4.4))
         let started = await plays(from: 4.2), heard = await passesTheTap()
+        if let s = steps, let data = s.data, let ready = s.ready, let playing = s.playing {
+            print("first sound: data after \(data.timeIntervalSince(asked)) s, ready \(ready.timeIntervalSince(asked)) s, playing \(playing.timeIntervalSince(asked)) s")
+            XCTAssertLessThanOrEqual(data, ready)
+            XCTAssertLessThanOrEqual(ready, playing.addingTimeInterval(0.05))
+        } else {
+            XCTFail("a step is missing on the way to the first sound: \(String(describing: steps))")
+        }
         XCTAssertTrue(started, "the silence at the beginning is skipped: \(now)")
         XCTAssertTrue(heard)
         _ = await wait(1.5) { false }

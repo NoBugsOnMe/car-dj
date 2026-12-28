@@ -31,6 +31,10 @@ struct ResponseTimes: Equatable {
     var heard: Int?
     var answer: Int?
     var sound: Int?
+    /// On the way from the answer to the sound, see `Player.steps`.
+    var data: Int?
+    var ready: Int?
+    var playing: Int?
     /// From the last word, which is what the listener feels.
     var wordToAnswer: Int?
     var wordToSound: Int?
@@ -47,6 +51,9 @@ struct ResponseTimes: Equatable {
         r["send_to_heard"] = heard
         r["send_to_answer"] = answer
         r["answer_to_sound"] = sound
+        r["answer_to_data"] = data
+        r["answer_to_ready"] = ready
+        r["answer_to_playing"] = playing
         r["last_word_to_answer"] = wordToAnswer
         r["last_word_to_sound"] = wordToSound
         r["mic_ms"] = microphone
@@ -475,6 +482,9 @@ final class AppModel: ObservableObject {
         let now = Date()
         answeredAt = nil
         times?.sound = Self.ms(at, now)
+        times?.data = player.steps.data.map { Self.ms(at, $0) }
+        times?.ready = player.steps.ready.map { Self.ms(at, $0) }
+        times?.playing = player.steps.playing.map { Self.ms(at, $0) }
         times?.wordToSound = lastWord.map { Self.ms($0, now) }
         reportTimes()
     }
@@ -487,6 +497,8 @@ final class AppModel: ObservableObject {
         values["output"] = AudioSession.output?.rawValue ?? "none"
         values["hz"] = Int(AVAudioSession.sharedInstance().sampleRate)
         values["channels"] = AVAudioSession.sharedInstance().outputNumberOfChannels
+        // what the car holds back before it is heard
+        values["latency_ms"] = Int(AVAudioSession.sharedInstance().outputLatency * 1000)
         if t.microphone != nil { values["rest_ms"] = session.restTook }
         values["feed"] = player.feedWorks ? 1 : 0
         dj.metrics(values)

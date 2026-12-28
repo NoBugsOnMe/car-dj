@@ -40,6 +40,13 @@ EOF
   xcrun simctl io "$udid" screenshot --display=external "shots/$name/car-before.png" || true
   screencapture -x "shots/$name/desktop.png" || true
   uptime
+  if [ -x ./drive ]; then
+    ./drive "$udid" "shots/$name" 2>&1 | tee "$log"
+    result=${PIPESTATUS[0]}
+    screencapture -x "shots/$name/desktop-after.png" || true
+    cp ~/Library/Logs/DiagnosticReports/CarDJ*.ips logs/ 2> /dev/null || true
+    exit "$result"
+  fi
   (for i in $(seq 60); do
     sleep 20
     for s in internal external; do xcrun simctl io "$udid" screenshot --display=$s "shots/$name/during-$(printf %02d "$i")-$s.png"; done

@@ -44,6 +44,8 @@ final class Player: ObservableObject {
     var onChange: (() -> Void)?
     /// First sound after a new request (for the response times).
     var onSound: (() -> Void)?
+    /// The way there: the stream begins to arrive, AVPlayer has enough of it, AVPlayer says that it plays.
+    private(set) var steps: (data: Date?, ready: Date?, playing: Date?) = (nil, nil, nil)
     var onLike: ((Track, Bool) -> Void)?
     var onDislike: ((Track) -> Void)?
     /// Previous pressed twice quickly on the steering wheel.
@@ -160,6 +162,7 @@ final class Player: ObservableObject {
             return
         }
         awaitingSound = true
+        steps = (nil, nil, nil)
         if level < 0.1 { setVolume(to: 1) }         // whoever asks for music wants to hear it
         load(from: startAt)
         play()
@@ -584,6 +587,7 @@ final class Player: ObservableObject {
         guard var l = loaded[id] else { return }
         switch item.status {
         case .readyToPlay:
+            if awaitingSound, steps.ready == nil, l.entry == queue.current?.id { steps.ready = Date() }
             if l.seek > 0 {
                 let to = l.seek
                 l.seek = 0
@@ -726,6 +730,7 @@ final class Player: ObservableObject {
         if av.timeControlStatus == .playing {
             if awaitingSound, t > 0.05 {
                 awaitingSound = false
+                steps.data = l.feed?.began
                 onSound?()
             }
             if t > 5 { attempts = 0 }
@@ -738,6 +743,7 @@ final class Player: ObservableObject {
         guard status != .waiting || av.timeControlStatus == .playing else { return }
         switch av.timeControlStatus {
         case .playing:
+            if awaitingSound, steps.playing == nil { steps.playing = Date() }
             setStatus(.playing)
         case .waitingToPlayAtSpecifiedRate:
             setStatus(.loading)
