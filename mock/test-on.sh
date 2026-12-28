@@ -32,12 +32,6 @@ EOF
   busy "before the car"
   bash mock/carplay.sh "$udid" || { xcrun simctl delete "$udid"; exit 1; }
   busy "the car is connected"
-  sleep 45; busy "45 s later"
-  osascript -e 'tell application "System Events" to set visible of process "Simulator" to false' || true
-  sleep 15; busy "Simulator hidden"
-  xcrun simctl spawn "$udid" launchctl list | grep -iE "maps|carplay" || true
-  xcrun simctl terminate "$udid" com.apple.Maps || true
-  sleep 15; busy "without Maps"
   export TEST_RUNNER_CARDJ_CARPLAY=1
   xcrun simctl spawn "$udid" log stream --level debug --style compact --predicate \
     '(process == "CarDJ" AND (subsystem == "com.cardj.app" OR messageType == error OR messageType == fault)) OR (process CONTAINS "CarPlay" AND (messageType == error OR messageType == fault))' \

@@ -83,7 +83,8 @@ final class AudioSession: MicrophoneSession {
     func configure() {
         listening = false
         try? change(to: .playback)
-        activate()
+        // CarPlay may have opened the app: the car's radio goes on until there is something else to hear
+        if Self.output != .carAudio { activate() }
         settled = Self.output
     }
 
