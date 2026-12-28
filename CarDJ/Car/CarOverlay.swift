@@ -23,8 +23,7 @@ extension CPInterfaceController: CarStage {
 
     @MainActor private func leave(tries: Int, left: Bool, done: @escaping @MainActor (Bool) -> Void) {
         guard isOnNowPlaying, tries > 0 else { return done(left) }
-        popTemplate(animated: false) { ok, e in
-            diary("left Now Playing: \(ok) \(e?.localizedDescription ?? "")")
+        popTemplate(animated: false) { ok, _ in
             Task { @MainActor in
                 if !ok { try? await Task.sleep(nanoseconds: 300_000_000) }      // it may still be on its way in
                 self.leave(tries: tries - 1, left: left || ok, done: done)
@@ -34,22 +33,16 @@ extension CPInterfaceController: CarStage {
 
     func returnToNowPlaying() {
         guard !isOnNowPlaying, templates.count < mostTemplates else { return }
-        pushTemplate(CPNowPlayingTemplate.shared, animated: true) { ok, _ in diary("back to Now Playing: \(ok)") }
+        pushTemplate(CPNowPlayingTemplate.shared, animated: true) { _, _ in }
     }
 
     func present(_ t: CPTemplate, animated: Bool, done: @escaping @MainActor (Bool) -> Void) {
         guard !isOnNowPlaying else { return done(false) }           // better not to be seen than to end the app
-        presentTemplate(t, animated: animated) { ok, e in
-            diary("presented \(type(of: t)): \(ok) \(e?.localizedDescription ?? "")")
-            Task { @MainActor in done(ok) }
-        }
+        presentTemplate(t, animated: animated) { ok, _ in Task { @MainActor in done(ok) } }
     }
 
     func dismiss(done: @escaping @MainActor () -> Void) {
-        dismissTemplate(animated: true) { ok, e in
-            diary("dismissed: \(ok) \(e?.localizedDescription ?? "")")
-            Task { @MainActor in done() }
-        }
+        dismissTemplate(animated: true) { _, _ in Task { @MainActor in done() } }
     }
 
     var isCovered: Bool { presentedTemplate != nil }

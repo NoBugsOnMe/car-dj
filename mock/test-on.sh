@@ -30,7 +30,8 @@ if [ "${CARPLAY:-}" = 1 ]; then
  "CARDJ_TOKEN": "mock-token", "CARDJ_FAKE_MIC": "1", "CARDJ_CAR_GREETING": "for the best passenger there is"}
 EOF
   mkdir -p "shots/$name"
-  caffeinate -dimsu -w $$ > /dev/null 2>&1 &         # a dark display can't be photographed
+  sudo pmset -a displaysleep 0 || true         # a dark display can't be photographed
+  system_profiler SPAudioDataType | grep -v '^$' | head -20
   bash mock/carplay.sh "$udid" && ./drive "$udid" "shots/$name" 2>&1 | tee "$log"
   passed=${PIPESTATUS[0]}
   xcrun simctl spawn "$udid" log show --last 30m --style compact --predicate \

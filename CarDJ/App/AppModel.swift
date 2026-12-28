@@ -122,7 +122,6 @@ final class AppModel: ObservableObject {
         speaker = Speaker(settings: settings)
         connectParts()
         restore()
-        diary("model made, app was \(UIApplication.shared.applicationState.rawValue)")
     }
 
     private static func microphone(_ session: AudioSession) -> Microphone {

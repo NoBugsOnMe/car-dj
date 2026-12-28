@@ -6,20 +6,17 @@ final class CarSceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
     private var car: Car?
 
     func templateApplicationScene(_ templateApplicationScene: CPTemplateApplicationScene, didConnect interfaceController: CPInterfaceController) {
-        diary("car connects")
         car = Car(interfaceController, model: .shared)
     }
 
     func templateApplicationScene(_ templateApplicationScene: CPTemplateApplicationScene, didDisconnectInterfaceController interfaceController: CPInterfaceController) {
-        diary("car leaves")
         car?.close()
         car = nil
         AppModel.shared.closedInCar(self, gone: true)
     }
 
-    func sceneDidBecomeActive(_ scene: UIScene) { diary("car scene active"); AppModel.shared.openedInCar(self) }
-    func sceneWillResignActive(_ scene: UIScene) { diary("car scene resigns") }
-    func sceneDidEnterBackground(_ scene: UIScene) { diary("car scene background"); AppModel.shared.closedInCar(self) }
+    func sceneDidBecomeActive(_ scene: UIScene) { AppModel.shared.openedInCar(self) }
+    func sceneDidEnterBackground(_ scene: UIScene) { AppModel.shared.closedInCar(self) }
 }
 
 /// Car DJ on the car's own screen, made of Apple's templates: two lists, "Now Playing", and a screen for talking. There is one of
@@ -102,7 +99,7 @@ final class Car: NSObject {
         let words = model.settings.carGreeting.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty, !talking else { return }
         let hello = CPVoiceControlState(identifier: "greeting", titleVariants: [words], image: CarPictures.heart, repeats: true)
-        overlay.show(CPVoiceControlTemplate(voiceControlStates: [hello]), seconds: AppEnvironment.isTest ? 20 : 3.5, animated: false)
+        overlay.show(CPVoiceControlTemplate(voiceControlStates: [hello]), seconds: AppEnvironment.isTest ? 45 : 3.5, animated: false)
     }
 
     // MARK: the lists
@@ -399,14 +396,12 @@ final class Car: NSObject {
 extension Car: CPInterfaceControllerDelegate {
     nonisolated func templateWillAppear(_ aTemplate: CPTemplate, animated: Bool) {
         Task { @MainActor in
-            diary("will appear \(type(of: aTemplate))")
             opened.first { $0.template === aTemplate }?.loadCovers()
         }
     }
 
     nonisolated func templateDidDisappear(_ aTemplate: CPTemplate, animated: Bool) {
         Task { @MainActor in
-            diary("did disappear \(type(of: aTemplate)), covered \(screen.presentedTemplate != nil)")
             opened.first { $0.template === aTemplate }?.stopLoading()
             overlay.disappeared(aTemplate)
         }

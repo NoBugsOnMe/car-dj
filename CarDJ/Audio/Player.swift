@@ -584,7 +584,6 @@ final class Player: ObservableObject {
 
     private func itemStatusChanged(_ item: AVPlayerItem) {
         let id = ObjectIdentifier(item)
-        diary("item \(item.status.rawValue) \(item.error.map { "\($0)" } ?? "") known \(loaded[id] != nil)")
         guard var l = loaded[id] else { return }
         switch item.status {
         case .readyToPlay:
@@ -677,7 +676,6 @@ final class Player: ObservableObject {
     }
 
     private func recover() {
-        diary("recover, attempt \(attempts), at \(clock.elapsed), received \(currentLoaded?.feed?.received ?? -1)")
         guard queue.current != nil, wantsPlay else { return }
         attempts += 1
         let at = clock.elapsed
@@ -742,7 +740,6 @@ final class Player: ObservableObject {
     }
 
     private func statusChanged() {
-        diary("player \(av.timeControlStatus.rawValue) \(av.reasonForWaitingToPlay?.rawValue ?? "") rate \(av.rate), was \(status), wants \(wantsPlay), items \(av.items().count)")
         guard status != .waiting || av.timeControlStatus == .playing else { return }
         switch av.timeControlStatus {
         case .playing:
@@ -807,7 +804,6 @@ final class Player: ObservableObject {
 
     /// AVFoundation paused by itself (a call, a removed headset).
     func pausedFromOutside() {
-        diary("paused from outside")
         wantsPlay = false
         setStatus(queue.current == nil ? .stopped : .paused)
         reportProgress(force: true)

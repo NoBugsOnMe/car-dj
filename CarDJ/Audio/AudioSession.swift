@@ -94,7 +94,7 @@ final class AudioSession: MicrophoneSession {
     /// After a call or Siri the session may be off.
     func activate() {
         isHeldBack = false
-        do { try AVAudioSession.sharedInstance().setActive(true); diary("session on, output \(Self.outputText)") } catch { diary("session stays off: \(error)") }
+        try? AVAudioSession.sharedInstance().setActive(true)
     }
 
     /// Siri has asked for something to hear. iOS allows an app in the background to begin while Siri asks, maybe not a moment later.

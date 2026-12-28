@@ -163,7 +163,8 @@ enum CarLists {
         let next = queue.upcoming
         guard !next.isEmpty else { return [] }
         let rows = next.map { e in song(e.track, title: e.track.known ? e.track.title : "…", detail: [e.track.artist, e.track.part ?? ""], symbol: e.track.kind.symbol, action: .jump(e.id)) }
-        return [CarSection(title: "\(next.count) · \(Clock.length(next.reduce(0) { $0 + $1.track.duration }))", rows: rows)]
+        let what = next.contains { $0.track.kind == .spoken } ? "part" : "song"
+        return [CarSection(title: "\(next.count) \(what)\(next.count == 1 ? "" : "s") · \(Clock.length(next.reduce(0) { $0 + $1.track.duration }))", rows: rows)]
     }
 
     /// An album, a mix, a book …
