@@ -256,6 +256,7 @@ struct TrackRow: View {
     let track: Track
     let number: Int?
     var showsCover = true
+    var showsArtist = true
     let play: @MainActor () -> Void
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var player: Player
@@ -279,7 +280,7 @@ struct TrackRow: View {
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(track.known ? track.title : "…").font(.body.weight(.medium)).foregroundColor(on ? palette.bright : .white).lineLimit(2)
-                    let line = [track.artist, track.part ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+                    let line = [showsArtist ? track.artist : "", track.part ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
                     if !line.isEmpty { Text(line).font(.subheadline).foregroundColor(.secondaryText).lineLimit(1) }
                 }
                 Spacer(minLength: 0)

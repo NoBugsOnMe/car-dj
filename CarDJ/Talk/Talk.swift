@@ -172,6 +172,7 @@ final class Talk: ObservableObject {
         guard settings.autoStop && !holding else { return }
         if headStart.call != .none && saidMore {
             headStart.spokeAgain()
+            detector.backToUsual()
             onAheadDropped?()
         }
         if detector.pauses > seenPauses {
@@ -210,12 +211,12 @@ final class Talk: ObservableObject {
         if awaitingAnswer { heard = words }
     }
 
-    /// What came of it.
-    func aheadReturned(_ c: HeadStart.Call) {
+    /// What came of it. `pause`: with `wait`, the silence after which everything should be sent.
+    func aheadReturned(_ c: HeadStart.Call, pause: Double? = nil) {
         guard headStart.call == .out else { return }
         headStart.returned(c)
         if c == .wait {
-            detector.expectMore(pause: HeadStart.longPause)
+            detector.end(after: min(max(pause ?? HeadStart.longPause, headStart.sure), HeadStart.longPause))
             heard = aheadWords
         }
         if awaitingAnswer { goOn() }

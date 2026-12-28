@@ -49,7 +49,9 @@ struct ActionsView: View {
                                 timer(player.long ? "End of part" : "This song", 0)
                                 ForEach([15, 30, 45, 60, 90], id: \.self) { timer("\($0) min", $0) }
                             }
+                            .padding(.horizontal, 16)
                         }
+                        .padding(.horizontal, -16)
                     }
                     .padding(.vertical, 12)
                 }
@@ -63,7 +65,9 @@ struct ActionsView: View {
                                         Button { player.setSpeed(s) } label: { Chip(title: "\(s.formatted())×", prominent: abs(settings.spokenSpeed - s) < 0.01) }
                                     }
                                 }
+                                .padding(.horizontal, 16)
                             }
+                            .padding(.horizontal, -16)
                         }
                         .padding(.vertical, 12)
                     }

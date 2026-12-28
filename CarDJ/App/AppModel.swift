@@ -369,7 +369,7 @@ final class AppModel: ObservableObject {
                     t.answer = Self.ms(sent, Date())
                     self.early = (a, t)
                     self.talk.aheadReturned(.answer)
-                case .wait: self.talk.aheadReturned(.wait)
+                case .wait(let pause): self.talk.aheadReturned(.wait, pause: pause)
                 case .first, .result: break         // the first song is part of the result, too
                 }
             }

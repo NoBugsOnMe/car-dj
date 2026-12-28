@@ -60,6 +60,8 @@ final class Player: ObservableObject {
         let entry: UUID
         let offset: Double
         let local: Bool
+        /// dB, see AudioTap.
+        let gain: Double
         var seek: Double
     }
 
@@ -74,7 +76,9 @@ final class Player: ObservableObject {
     /// The queue ran out (or "next" was pressed on its last song): go on as soon as more songs arrive.
     private var goOnWithMore = false
     private var attempts = 0
-    private var loadingSince: Date?
+    /// Loading must not take forever, and iOS must not put the app to sleep in the background while it is silent.
+    private var patience: Task<Void, Never>?
+    private var background = UIBackgroundTaskIdentifier.invalid
     private var awaitingSound = false
     private var startedID: UUID?
     private var lastProgress = Date.distantPast
@@ -226,10 +230,11 @@ final class Player: ObservableObject {
         }
         tellStarted()
         av.defaultRate = Float(speed)
-        // an item that begins in the middle is started once it has been moved there
-        if let l = currentLoaded, l.seek > 0, l.item.status != .readyToPlay {
+        // a new item is started in `itemStatusChanged`: when it has its audio tap and is at the right place
+        if let l = currentLoaded, l.item.status != .readyToPlay || l.seek > 0 {
             setStatus(.loading)
         } else {
+            if let l = currentLoaded { attachTap(l) }
             av.play()
         }
         statusChanged()
@@ -280,11 +285,20 @@ final class Player: ObservableObject {
 
     func play(at index: Int) {
         leaveLongItem()
+        // the song after this one is usually loaded already: then it starts at once
+        let isThere = index == queue.index + 1 && loaded.values.contains { $0.entry == queue.next?.id && $0.item.status == .readyToPlay && $0.seek == 0 }
         guard queue.go(to: index) else { return }
         resumeAt = nil
         attempts = 0
         goOnWithMore = false
-        load(from: nil)
+        if isThere {
+            av.advanceToNextItem()
+            clock.elapsed = 0
+            clock.duration = queue.current?.track.duration ?? 0
+            loadNext()
+        } else {
+            load(from: nil)
+        }
         play()
         queueChanged()
     }
@@ -424,23 +438,24 @@ final class Player: ObservableObject {
             item.forwardPlaybackEndTime = CMTime(seconds: end + 0.2 - offset, preferredTimescale: 600)
         }
         let id = ObjectIdentifier(item)
-        let l = Loaded(item: item, entry: entry.id, offset: offset, local: local, seek: offset == 0 && begin > 0.25 ? begin : 0)
+        let l = Loaded(item: item, entry: entry.id, offset: offset, local: local, gain: settings.evenLoudness ? t.gain ?? 0 : 0,
+                       seek: offset == 0 && begin > 0.25 ? begin : 0)
         loaded[id] = l
         itemWatch[id] = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             Task { @MainActor in self?.itemStatusChanged(item) }
         }
-        // the tap goes on as soon as the audio track is known
-        let gain = settings.evenLoudness ? t.gain ?? 0 : 0
-        Task { [weak item] in
-            if let track = try? await asset.loadTracks(withMediaType: .audio).first,
-               let mix = AudioTap.shared.audioMix(for: track, gain: gain) {
-                item?.audioMix = mix
-            }
-        }
         return l
     }
 
+    /// Loudness and the visualizer. This has to be there before the first sound: AVFoundation may ignore it later.
+    private func attachTap(_ l: Loaded) {
+        guard l.item.audioMix == nil, let track = l.item.tracks.compactMap(\.assetTrack).first(where: { $0.mediaType == .audio }) else { return }
+        l.item.audioMix = AudioTap.shared.audioMix(for: track, gain: l.gain)
+    }
+
     private func unloadAll() {
+        AudioTap.shared.clear()
+        av.pause()              // otherwise the next item would start by itself, before it is ready for it
         av.removeAllItems()
         loaded.removeAll()
         itemWatch.removeAll()
@@ -452,7 +467,7 @@ final class Player: ObservableObject {
         guard let e = queue.current, let l = make(e, from: position) else { return }
         clock.elapsed = l.offset + l.seek
         clock.duration = e.track.duration
-        loadingSince = Date()
+        watchLoading()
         av.insert(l.item, after: nil)
         loadNext()
     }
@@ -487,6 +502,7 @@ final class Player: ObservableObject {
         guard var l = loaded[id] else { return }
         switch item.status {
         case .readyToPlay:
+            attachTap(l)
             if l.seek > 0 {
                 let to = l.seek
                 l.seek = 0
@@ -571,6 +587,7 @@ final class Player: ObservableObject {
         unloadAll()
         if attempts <= 2 {
             setStatus(.loading)
+            watchLoading()
             Task { [weak self, entry = queue.current?.id] in
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
                 guard let self, self.wantsPlay, self.queue.current?.id == entry, self.currentLoaded == nil else { return }
@@ -619,11 +636,7 @@ final class Player: ObservableObject {
                 onSound?()
             }
             if t > 5 { attempts = 0 }
-            loadingSince = nil
             reportProgress(force: false)
-        } else if wantsPlay, let since = loadingSince, Date().timeIntervalSince(since) > 15 {
-            loadingSince = Date()
-            recover()
         }
         if case .at(let date) = sleep, Date() >= date { fallAsleep() }
     }
@@ -632,10 +645,8 @@ final class Player: ObservableObject {
         guard status != .waiting || av.timeControlStatus == .playing else { return }
         switch av.timeControlStatus {
         case .playing:
-            loadingSince = nil
             setStatus(.playing)
         case .waitingToPlayAtSpecifiedRate:
-            if loadingSince == nil { loadingSince = Date() }
             setStatus(.loading)
         default:
             if queue.current == nil {
@@ -649,7 +660,30 @@ final class Player: ObservableObject {
     private func setStatus(_ s: Status) {
         guard status != s else { return }
         status = s
+        watchLoading()
         updateNowPlaying()
+    }
+
+    private func watchLoading() {
+        patience?.cancel()
+        patience = nil
+        endBackground()
+        guard wantsPlay && status != .playing else { return }
+        background = UIApplication.shared.beginBackgroundTask(withName: "loading") { [weak self] in
+            Task { @MainActor in self?.endBackground() }
+        }
+        guard status != .waiting else { return }
+        patience = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 15_000_000_000)
+            guard !Task.isCancelled, let self, self.wantsPlay, self.status == .loading else { return }
+            self.recover()
+        }
+    }
+
+    private func endBackground() {
+        guard background != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(background)
+        background = .invalid
     }
 
     /// AVFoundation paused by itself (a call, a removed headset).

@@ -23,22 +23,22 @@ private struct TallLayout: View {
 
     var body: some View {
         let small = size.height < 700
-        let side = min(size.width - 48, max(110, size.height - (small ? 428 : 494)))
         VStack(spacing: 0) {
             Header()
             if player.current == nil {
                 Welcome().frame(maxHeight: .infinity)
             } else {
-                Spacer(minLength: 6)
-                ArtworkView(side: side)
-                Spacer(minLength: small ? 8 : 14)
+                // the cover takes what the rest leaves, so everything fits on every phone and with every text size
+                GeometryReader { g in
+                    ArtworkView(side: max(40, min(g.size.width - 8, g.size.height - (small ? 18 : 28))))
+                        .frame(width: g.size.width, height: g.size.height)
+                }
                 SongInfo()
                 TimeStrip(height: small ? 34 : 46).padding(.top, small ? 2 : 8)
-                Transport(small: small).padding(.top, small ? 2 : 8)
-                Spacer(minLength: small ? 6 : 10)
-                AdjustRow()
+                Transport(small: small).padding(.top, small ? 0 : 8)
+                AdjustRow().padding(.top, small ? 4 : 10)
             }
-            BottomBar(mic: small ? 92 : 104).padding(.top, small ? 8 : 14).padding(.bottom, small ? 8 : 4)
+            BottomBar(mic: small ? 88 : 104).padding(.top, small ? 12 : 16).padding(.bottom, small ? 14 : 6)
         }
         .padding(.horizontal, 20)
         .frame(width: size.width, height: size.height)
@@ -352,6 +352,7 @@ private struct AdjustRow: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var settings: Settings
+    @Environment(\.verticalSizeClass) private var height
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -374,6 +375,13 @@ private struct AdjustRow: View {
                 }
             }
             .padding(.horizontal, 20)
+        }
+        // on its side the row ends next to the microphone, not at the edge of the screen: fade out there
+        .mask {
+            HStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, height == .compact ? .clear : .black], startPoint: .leading, endPoint: .trailing).frame(width: 30)
+            }
         }
         .padding(.horizontal, -20)
         .buttonStyle(PressStyle())
@@ -464,19 +472,21 @@ private struct Welcome: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var settings: Settings
+    @Environment(\.verticalSizeClass) private var height
 
     var body: some View {
-        VStack(spacing: 18) {
+        let low = height == .compact
+        VStack(spacing: low ? 14 : 26) {
             Spacer(minLength: 0)
-            VStack(spacing: 6) {
+            VStack(spacing: 8) {
                 Text(library.home.greeting.isEmpty ? "Hello" : library.home.greeting)
                     .type(34, .bold, .rounded)
-                Text("Tap the microphone and say what you want to hear.")
+                Text("Tap the microphone and say\(low ? " " : "\n")what you want to hear.")
                     .type(18)
                     .foregroundColor(.secondaryText)
                     .multilineTextAlignment(.center)
             }
-            PickGrid(picks: Array((settings.presets + library.picks).prefix(4))).padding(.horizontal, -18)
+            PickGrid(picks: Array((settings.presets + library.picks).prefix(4)), columns: low ? 4 : 2).padding(.horizontal, -20)
             Spacer(minLength: 0)
         }
     }
@@ -513,6 +523,7 @@ private struct CardStack: View {
 private struct CardView: View {
     let card: Card
     @EnvironmentObject private var model: AppModel
+    @Environment(\.verticalSizeClass) private var height
     @State private var drag: CGFloat = 0
 
     var body: some View {
@@ -538,35 +549,22 @@ private struct CardView: View {
                 }
                 .accessibilityLabel("Close")
             }
-            if !card.choices.isEmpty {
-                Text("Did you mean").type(13, .semibold).foregroundColor(.faintText)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(card.choices) { item in
-                            Button { model.choose(item) } label: { Chip(title: item.title, symbol: item.kind.symbol) }
-                                .accessibilityHint(item.subtitle)
-                        }
-                    }
+            if height == .compact {
+                // on its side everything goes into one row, so the player's buttons below stay free
+                if hasButtons { chips { choices; buttons } }
+            } else {
+                if !card.choices.isEmpty {
+                    Text("Did you mean").type(13, .semibold).foregroundColor(.faintText)
+                    chips { choices }
                 }
-            }
-            if card.undo || card.retry || card.problem?.isConnection == true {
-                HStack(spacing: 8) {
-                    if card.retry {
-                        Button(action: model.sendAgain) { Chip(title: "Try again", symbol: "arrow.clockwise", prominent: true) }
-                    }
-                    if card.problem?.isConnection == true {
-                        Button(action: model.playSaved) { Chip(title: "Play saved songs", symbol: "iphone") }
-                    }
-                    if card.undo {
-                        Button(action: model.undo) { Chip(title: "Back to what was playing", symbol: "arrow.uturn.backward") }
-                    }
-                }
+                if card.undo || card.retry || card.problem?.isConnection == true { chips { buttons } }
             }
         }
         .buttonStyle(PressStyle())
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.ultraThinMaterial))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.white.opacity(0.12)))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
         .offset(y: min(0, drag))
         .gesture(DragGesture(minimumDistance: 12)
@@ -576,5 +574,34 @@ private struct CardView: View {
                 withAnimation(.spring()) { drag = 0 }
             })
         .accessibilityIdentifier("card")
+    }
+
+    private var hasButtons: Bool { !card.choices.isEmpty || card.undo || card.retry || card.problem?.isConnection == true }
+
+    /// A row that scrolls to the edges of the card.
+    private func chips<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8, content: content).padding(.horizontal, 14)
+        }
+        .padding(.horizontal, -14)
+    }
+
+    private var choices: some View {
+        ForEach(card.choices) { item in
+            Button { model.choose(item) } label: { Chip(title: item.title, symbol: item.kind.symbol) }
+                .accessibilityHint("Did you mean this? \(item.subtitle)")
+        }
+    }
+
+    @ViewBuilder private var buttons: some View {
+        if card.retry {
+            Button(action: model.sendAgain) { Chip(title: "Try again", symbol: "arrow.clockwise", prominent: true) }
+        }
+        if card.problem?.isConnection == true {
+            Button(action: model.playSaved) { Chip(title: "Play saved songs", symbol: "iphone") }
+        }
+        if card.undo {
+            Button(action: model.undo) { Chip(title: "Back to what was playing", symbol: "arrow.uturn.backward") }
+        }
     }
 }

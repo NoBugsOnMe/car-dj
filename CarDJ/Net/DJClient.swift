@@ -10,8 +10,8 @@ struct DJClient {
         /// A first song to play at once while the rest is being worked out.
         case first(Track, title: String?)
         case result(Answer)
-        /// To something sent at a pause: nothing was done yet, more may be coming.
-        case wait
+        /// To something sent at a pause: nothing was done yet, more may be coming. `pause`: the silence that ends it.
+        case wait(pause: Double?)
     }
 
     struct Context {
@@ -85,8 +85,9 @@ struct DJClient {
         var title: String?
         var summary: String
         var tracks: [Track]
+        var pause: Double?
 
-        enum CodingKeys: String, CodingKey { case event, text, id, title, summary, tracks }
+        enum CodingKeys: String, CodingKey { case event, text, id, title, summary, tracks, pause }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -96,6 +97,7 @@ struct DJClient {
             title = c.optionalText(.title)
             summary = c.text(.summary)
             tracks = c.list(.tracks)
+            pause = c.number(.pause)
         }
     }
 
@@ -112,7 +114,7 @@ struct DJClient {
         case "result":
             return .result(try JSONDecoder().decode(Answer.self, from: data))
         case "wait":
-            return .wait
+            return .wait(pause: l.pause)
         case "error":
             throw AppError.server(l.summary.isEmpty ? "The DJ ran into a problem." : l.summary)
         default:

@@ -142,6 +142,27 @@ final class TalkTests: XCTestCase {
         XCTAssertEqual(sent.first?.cuts, 1)
     }
 
+    func testTheDJSaysHowMuchSilenceIsEnough() {
+        for (asked, expected) in [(0.6, 0.6), (0.85, 0.85), (0.1, 0.6), (9, 1.3)] {
+            sent = []
+            listen([1...2.5])
+            run(to: 2.95)
+            talk.aheadReturned(.wait, pause: asked)
+            run(to: 9) { !sent.isEmpty }
+            XCTAssertEqual(stage.time, 2.5 + expected, accuracy: 0.11, "\(asked)")
+            talk.answered(ok: true)
+        }
+    }
+
+    func testThatPauseIsForgottenWhenMoreIsSaid() {
+        listen([1...2, 2.5...3.5])
+        run(to: 2.4)
+        talk.aheadReturned(.wait, pause: 0.6)
+        run(to: 9) { talk.phase != .listening }
+        XCTAssertEqual(stage.time, 3.5 + 0.85, accuracy: 0.11)
+        XCTAssertEqual(ahead.count, 2)
+    }
+
     func testTheRestAfterWaiting() {
         listen([1...2, 3...4])          // a whole second to think
         run(to: 2.5)

@@ -16,6 +16,8 @@ final class AudioTap {
 
     fileprivate func publish(_ l: [Float]) { out.withLock { $0 = l } }
 
+    func clear() { out.withLock { l in for i in l.indices { l[i] = 0 } } }
+
     /// An audio mix carrying a fresh tap for one item's audio track. `gain` in dB.
     func audioMix(for track: AVAssetTrack, gain: Double) -> AVAudioMix? {
         let state = TapState(gain: Loudness.factor(gain))

@@ -210,14 +210,21 @@ struct ConnectionFields: View {
 
     var body: some View {
         Section {
-            address("DJ address", "http://my-pc:8095", $settings.djURL)
-            SecureField("DJ token", text: $settings.djToken).textInputAutocapitalization(.never).autocorrectionDisabled()
+            row("Address") { address("DJ address", "http://my-pc:8095", $settings.djURL) }
+            row("Token") { SecureField("DJ token", text: $settings.djToken, prompt: Text("from the PC")).textInputAutocapitalization(.never).autocorrectionDisabled() }
         } header: { Text("The DJ on your PC") } footer: { Text("The token is in the file dj\\secrets\\token.txt on the PC.") }
         Section {
-            address("Navidrome address", "http://my-pc:4533", $settings.navidromeURL)
-            TextField("User name", text: $settings.username).textInputAutocapitalization(.never).autocorrectionDisabled()
-            SecureField("Password", text: $settings.password)
+            row("Address") { address("Navidrome address", "http://my-pc:4533", $settings.navidromeURL) }
+            row("User") { TextField("User name", text: $settings.username, prompt: Text("name")).textInputAutocapitalization(.never).autocorrectionDisabled() }
+            row("Password") { SecureField("Password", text: $settings.password, prompt: Text("password")) }
         } header: { Text("Your music (Navidrome)") } footer: { Text("Password and token are kept in the iPhone's Keychain. Away from home, both addresses work over WireGuard.") }
+    }
+
+    private func row<Field: View>(_ title: String, @ViewBuilder _ field: () -> Field) -> some View {
+        HStack(spacing: 12) {
+            Text(title).foregroundColor(.secondary).frame(minWidth: 82, alignment: .leading).layoutPriority(1).accessibilityHidden(true)
+            field()
+        }
     }
 
     private func address(_ title: String, _ example: String, _ text: Binding<String>) -> some View {
@@ -285,8 +292,7 @@ struct WhatsNewView: View {
     @EnvironmentObject private var model: AppModel
 
     private let news: [(String, String, String)] = [
-        ("mic.fill", "Just talk", "One tap. It stops listening when you stop talking. Hold the button to talk like on a radio."),
-        ("bolt.fill", "Faster", "The DJ starts to think the moment you pause for breath."),
+        ("mic.fill", "Just talk, get music", "One tap. It stops when you stop talking, and the DJ is already thinking while you pause for breath."),
         ("square.grid.2x2.fill", "Your whole library", "Albums, DJ mixes, audiobooks and stations, by voice or by touch. Books go on where you stopped."),
         ("arrow.uturn.backward", "Misheard?", "Tap what you meant, or go back to what was playing."),
         ("speaker.wave.2.fill", "Even sound", "Songs are equally loud, and the silence between them is gone."),

@@ -29,7 +29,7 @@ struct HeadStart: Equatable {
     /// How long to wait for a call that is out before sending everything again.
     static let patience = 3.0
     static let limit = 4
-    /// The DJ expects more: leave more time for it.
+    /// The DJ expects more: leave more time for it, unless it says how much.
     static let longPause = 1.3
 
     private(set) var call = Call.none

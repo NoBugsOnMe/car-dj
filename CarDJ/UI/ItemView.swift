@@ -98,11 +98,12 @@ struct ItemView: View {
     private var inOrder: Bool { [Item.Kind.album, .mix, .spoken, .recording].contains(item.kind) }
 
     private func tracks(_ list: [Track]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let oneArtist = item.kind == .album && Set(list.map(\.artist)).count == 1
+        return VStack(alignment: .leading, spacing: 6) {
             SectionTitle(title: item.kind == .artist ? "Songs" : item.kind == .spoken ? "Parts" : "Tracks")
             LazyVStack(spacing: 0) {
                 ForEach(Array(list.enumerated()), id: \.offset) { i, t in
-                    TrackRow(track: t, number: inOrder ? i + 1 : nil) {
+                    TrackRow(track: t, number: inOrder ? i + 1 : nil, showsArtist: !oneArtist) {
                         model.sheet = nil
                         model.play(shown, track: t.id)
                     }

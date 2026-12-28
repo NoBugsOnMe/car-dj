@@ -9,11 +9,11 @@ name="$phone iOS $ios"
 while pgrep -qf downloadPlatform; do sleep 3; done      # the workflow has started it already
 if ! xcrun simctl list runtimes | grep -q "iOS $ios"; then
   # Apple's older simulators can be downloaded without an account
-  xcodebuild -downloadPlatform iOS -buildVersion "$ios" 2>&1 | tail -1
+  xcodebuild -downloadPlatform iOS -buildVersion "$ios" > /dev/null 2>&1
 fi
 runtime=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['version'].startswith('$ios') and 'iOS' in r['name'] and r['isAvailable']][0])")
 udid=$(xcrun simctl create "test $name" "$phone" "$runtime")
-xcrun simctl boot "$udid"
+xcrun simctl bootstatus "$udid" -b > /dev/null      # boots it and waits until it is ready
 # one of the unit tests records with the real recorders
 xcrun simctl install "$udid" dd/Build/Products/Debug-iphonesimulator/CarDJ.app
 xcrun simctl privacy "$udid" grant microphone com.cardj.app
@@ -23,7 +23,7 @@ log="logs/$name.log" result="results/$name.xcresult"
 mkdir -p logs results
 xcodebuild test-without-building -project CarDJ.xcodeproj -scheme CarDJ -destination "id=$udid" -derivedDataPath dd \
   -resultBundlePath "$result" CODE_SIGNING_ALLOWED=NO "$@" 2>&1 | tee "$log" \
-  | grep -E "error:|Test Case.*(passed|failed)|Executed|TEST" || true
+  | grep --line-buffered -E "error:|Test Case.*(passed|failed|skipped)|Executed|TEST" || true
 python3 mock/screenshots.py "$result" "shots/$name"
 xcrun simctl delete "$udid"
 grep -q "TEST EXECUTE SUCCEEDED" "$log"

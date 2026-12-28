@@ -91,7 +91,7 @@ private struct LevelRing: View {
 
     var body: some View {
         ZStack {
-            TimelineView(.animation(minimumInterval: calm ? 1 / 15 : 1 / 60, paused: false)) { t in
+            TimelineView(.animation(minimumInterval: AppEnvironment.frame(calm ? 15 : 60), paused: false)) { t in
                 Canvas { ctx, size in
                     let v = state.step(listening ? meter.strength : 0, t.date)
                     draw(ctx, size, v, t.date.timeIntervalSinceReferenceDate)

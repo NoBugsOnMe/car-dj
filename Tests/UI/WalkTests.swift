@@ -157,7 +157,12 @@ final class WalkTests: XCTestCase {
         app.swipeUp()
         pause(1.5)
         photo("22-library-more")
-        for _ in 0..<3 { app.swipeDown() }
+        app.swipeUp()
+        app.swipeUp()
+        pause(1)
+        wait(app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Styles'")).firstMatch, 4, "styles")
+        photo("22-library-styles")
+        for _ in 0..<6 { app.swipeDown() }
 
         let field = app.searchFields.firstMatch
         wait(field, 5, "search field")

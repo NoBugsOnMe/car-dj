@@ -179,6 +179,12 @@ struct Item: Identifiable, Equatable, Hashable, Codable {
     }
 
     /// A mix or a book: it is continued rather than shuffled.
+    /// As much of the subtitle as fits under a cover: "Neon Harbour · 2019 · 5 songs" -> "Neon Harbour · 2019".
+    var shortSubtitle: String {
+        var parts = subtitle.components(separatedBy: " · ")
+        while parts.count > 1 && parts.joined(separator: " · ").count > 20 { parts.removeLast() }
+        return parts.joined(separator: " · ")
+    }
     var isLong: Bool { kind == .spoken || kind == .mix }
 }
 

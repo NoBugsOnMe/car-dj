@@ -19,7 +19,7 @@ struct LibraryView: View {
                 }
             }
             .background(Backdrop())
-            .navigationTitle(library.home.greeting.isEmpty ? "Library" : library.home.greeting)
+            .navigationTitle("Library")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Done") { model.sheet = nil }.type(17, .semibold)
@@ -109,30 +109,33 @@ struct SectionTitle: View {
 /// Big buttons for ready-made requests. Hold one to pin it.
 struct PickGrid: View {
     let picks: [Pick]
+    /// As many as fit when nil.
+    var columns: Int?
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var settings: Settings
+    @ScaledMetric(relativeTo: .body) private var height = 98.0
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 158), spacing: 10)], spacing: 10) {
+        let grid = columns.map { [GridItem](repeating: GridItem(.flexible(), spacing: 10), count: $0) } ?? [GridItem(.adaptive(minimum: 150), spacing: 10)]
+        LazyVGrid(columns: grid, spacing: 10) {
             ForEach(Array(picks.enumerated()), id: \.element.id) { i, pick in
                 Button {
                     model.sheet = nil
                     model.ask(pick.text, source: "pick")
                 } label: {
-                    HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 1) {
                         Image(systemName: UIImage(systemName: pick.symbol) == nil ? "music.note" : pick.symbol)
-                            .font(.system(size: 22, weight: .semibold))
-                            .foregroundColor(.white)
-                            .frame(width: 34)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(pick.title).type(17, .bold, .rounded).lineLimit(2).minimumScaleFactor(0.8)
-                            if !pick.subtitle.isEmpty { Text(pick.subtitle).type(13).foregroundColor(.white.opacity(0.75)).lineLimit(1) }
-                        }
-                        Spacer(minLength: 0)
+                            .font(.system(size: 21, weight: .semibold))
+                            .frame(height: 24)
+                        Spacer(minLength: 4)
+                        Text(pick.title).type(17, .bold, .rounded).lineLimit(pick.subtitle.isEmpty ? 2 : 1).minimumScaleFactor(0.75)
+                        if !pick.subtitle.isEmpty { Text(pick.subtitle).type(13).foregroundColor(.white.opacity(0.75)).lineLimit(1) }
                     }
+                    .multilineTextAlignment(.leading)
                     .foregroundColor(.white)
-                    .padding(.horizontal, 12)
-                    .frame(maxWidth: .infinity, minHeight: 74)
+                    .padding(13)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: height)
                     .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Self.colour(i)))
                     .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
@@ -143,13 +146,13 @@ struct PickGrid: View {
                               systemImage: settings.isPinned(pick.text) ? "pin.slash" : "pin")
                     }
                 }
+                .accessibilityElement(children: .combine)
                 .accessibilityHint("Asks the DJ for \(pick.text)")
             }
         }
         .padding(.horizontal, 20)
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
-
     private static func colour(_ i: Int) -> LinearGradient {
         let hues = [0.76, 0.93, 0.60, 0.05, 0.47, 0.84, 0.13, 0.55]
         let h = hues[i % hues.count]
@@ -257,7 +260,7 @@ struct ItemCard: View {
                 }
             Text(item.title).type(15, .semibold).foregroundColor(.white).lineLimit(2).multilineTextAlignment(.leading)
             if !item.subtitle.isEmpty {
-                Text(item.subtitle).type(13).foregroundColor(.secondaryText).lineLimit(1)
+                Text(item.shortSubtitle).type(13).foregroundColor(.secondaryText).lineLimit(1)
             }
         }
         .accessibilityElement(children: .combine)
@@ -294,7 +297,7 @@ struct OfflineCard: View {
                     Button {
                         model.sheet = nil
                         model.playSaved()
-                    } label: { Chip(title: "Play \(saved) saved songs", symbol: "iphone", prominent: true) }
+                    } label: { Chip(title: "Play \(saved) songs", symbol: "iphone", prominent: true) }
                 }
                 Button { Task { await connection.check() } } label: { Chip(title: connection.checking ? "Checking…" : "Check again", symbol: "arrow.clockwise") }
             }

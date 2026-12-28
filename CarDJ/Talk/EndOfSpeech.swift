@@ -31,6 +31,7 @@ struct EndOfSpeech {
     }
 
     private(set) var rule: Rule
+    private let usual: Rule
     private(set) var state = State.waiting
     /// When speech began, and the last moment there was any.
     private(set) var began: Double?
@@ -51,13 +52,18 @@ struct EndOfSpeech {
     private var above = 0.0
     private var voiced = 0.0
 
-    init(_ rule: Rule = .normal) { self.rule = rule }
-
-    /// Leave more time from now on.
-    mutating func expectMore(pause: Double) {
-        rule.pause = max(rule.pause, pause)
-        rule.afterLittle = max(rule.afterLittle, pause)
+    init(_ rule: Rule = .normal) {
+        self.rule = rule
+        usual = rule
     }
+
+    /// The DJ has heard what was said so far and knows how much silence is enough. Holds until you speak again.
+    mutating func end(after pause: Double) {
+        rule.pause = pause
+        rule.afterLittle = pause
+    }
+
+    mutating func backToUsual() { rule = usual }
 
     /// You say when it's over (the button is held, or the automatic end is off): only the time limit is left.
     mutating func leaveTheEndToYou() {

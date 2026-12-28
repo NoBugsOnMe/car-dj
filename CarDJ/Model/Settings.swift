@@ -138,6 +138,9 @@ enum AppEnvironment {
 
     static var isTest: Bool { !overrides.isEmpty }
 
+    /// Seconds between two pictures of an animation. The test machines draw without a graphics chip.
+    static func frame(_ perSecond: Double) -> Double { 1 / (isTest ? min(8, perSecond) : perSecond) }
+
     static let defaults: UserDefaults = {
         guard isTest, let d = UserDefaults(suiteName: "cardj.uitest") else { return .standard }
         if overrides["CARDJ_RESET"] == "1" { d.removePersistentDomain(forName: "cardj.uitest") }

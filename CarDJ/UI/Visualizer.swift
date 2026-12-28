@@ -17,7 +17,7 @@ struct Visualizer: View {
                 Color.clear
             } else {
                 // with Reduce Motion: slower and softer, but still there
-                TimelineView(.animation(minimumInterval: calm ? 1 / 12 : 1 / 40, paused: phase != .active || resting)) { timeline in
+                TimelineView(.animation(minimumInterval: AppEnvironment.frame(calm ? 12 : 40), paused: phase != .active || resting)) { timeline in
                     Canvas { ctx, size in
                         let v = smooth.step(target: playing ? AudioTap.shared.levels() : nil, at: timeline.date, calm: calm)
                         if style == "wave" { drawWave(ctx, size, v) } else { drawBars(ctx, size, v) }

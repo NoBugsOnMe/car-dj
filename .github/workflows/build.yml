@@ -8,10 +8,6 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   build:
     runs-on: macos-15-intel      # Apple-silicon runners are often short; same Xcode
@@ -112,10 +108,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # iOS 16.4 is what the phone runs (16.5.1)
+          # iOS 16.4 is what the phone runs (16.5.1). (The newer systems on the runner are painfully slow without a graphics chip.)
           - { phone: iPhone 14, ios: "16.4", tests: "" }
           - { phone: iPhone SE (3rd generation), ios: "16.4", tests: "-skip-testing:CarDJTests" }
-          - { phone: iPhone 16 Pro Max, ios: "18.5", tests: "-skip-testing:CarDJTests" }
+          - { phone: iPhone 14 Pro Max, ios: "16.4", tests: "-skip-testing:CarDJTests" }
     steps:
       - uses: actions/checkout@v5
 

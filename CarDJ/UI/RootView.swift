@@ -76,8 +76,16 @@ struct NoticeView: View {
 struct MiniPlayer: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var player: Player
+    /// The keyboard is up and needs the room.
+    @State private var typing = false
 
     var body: some View {
+        VStack(spacing: 0) { if !typing { bar } }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in typing = true }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
+    }
+
+    private var bar: some View {
         HStack(spacing: 12) {
             if let t = player.current {
                 Button { model.sheet = nil } label: {

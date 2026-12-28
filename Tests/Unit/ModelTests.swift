@@ -115,7 +115,9 @@ final class ModelTests: XCTestCase {
         XCTAssertNil(title)
         guard case .result(let a)? = try DJClient.event(#"{"event": "result", "ids": ["a"], "replace": "now"}"#) else { return XCTFail("result") }
         XCTAssertEqual(a.ids, ["a"])
-        guard case .wait? = try DJClient.event(#"{"event": "wait"}"#) else { return XCTFail("wait") }
+        guard case .wait(nil)? = try DJClient.event(#"{"event": "wait"}"#) else { return XCTFail("wait") }
+        guard case .wait(let pause?)? = try DJClient.event(#"{"event": "wait", "pause": 0.85}"#) else { return XCTFail("wait") }
+        XCTAssertEqual(pause, 0.85)
         XCTAssertNil(try DJClient.event("half a li"))
         XCTAssertNil(try DJClient.event(#"{"event": "something new"}"#))
         XCTAssertThrowsError(try DJClient.event(#"{"event": "error", "summary": "no"}"#)) { XCTAssertEqual($0 as? AppError, .server("no")) }

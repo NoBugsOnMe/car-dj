@@ -195,12 +195,13 @@ def make_music():
 
 
 def stream(song, offset):
+    """Seven minutes of its tune, from `offset` on."""
     data = TUNES[int(hashlib.md5(song.encode()).hexdigest(), 16) % len(TUNES)]
+    at = 0
     if offset and data:
         at = int(len(data) * ((offset % 60) / 75))
         at = data.find(b"\xff\xf1", at) if data.find(b"\xff\xf1", at) >= 0 else data.find(b"\xff\xf9", at)
-        data = data[max(0, at):]
-    return data
+    return data[max(0, at):] + data * 5
 
 
 # -- the DJ ---------------------------------------------------------------------------------------------------------
@@ -427,7 +428,7 @@ class DJ(Base):
                 HEARD.add((ticket, audio))
                 line({"event": "heard", "text": b["text"]})
             if mode == "wait":
-                return line({"event": "wait"})
+                return line({"event": "wait", "pause": MODE.get("pause", 1.3)})
             if audio:
                 a["heard"] = b["text"]
             if mode:
@@ -454,7 +455,16 @@ class Navidrome(Base):
         if not ok:
             return self.send({"subsonic-response": {"status": "failed", "error": {"code": 40, "message": "Wrong username or password"}}})
         if call == "stream":
-            return self.send(stream(q["id"], int(q.get("timeOffset", 0))), "audio/aac")
+            # like Navidrome's converted streams: no length, no jumping around in it
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/aac")
+            self.send_header("Accept-Ranges", "none")
+            self.end_headers()
+            try:
+                self.wfile.write(stream(q["id"], int(q.get("timeOffset", 0))))
+            except OSError:
+                pass
+            return None
         if call == "getCoverArt":
             size = min(1000, int(q.get("size", 300)))
             f = os.path.join(WORK, f"{sid(q['id'])}-{size}.png")
