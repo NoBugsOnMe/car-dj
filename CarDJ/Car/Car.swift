@@ -308,20 +308,29 @@ final class Car: NSObject {
 }
 
 extension Car: CPInterfaceControllerDelegate {
-    func templateWillAppear(_ aTemplate: CPTemplate, animated: Bool) { diary("will appear \(type(of: aTemplate))"); opened.first { $0.template === aTemplate }?.loadCovers() }
+    nonisolated func templateWillAppear(_ aTemplate: CPTemplate, animated: Bool) {
+        Task { @MainActor in
+            diary("will appear \(type(of: aTemplate))")
+            opened.first { $0.template === aTemplate }?.loadCovers()
+        }
+    }
 
-    func templateDidDisappear(_ aTemplate: CPTemplate, animated: Bool) {
-        diary("did disappear \(type(of: aTemplate)), covered \(screen.presentedTemplate != nil)")
-        opened.first { $0.template === aTemplate }?.stopLoading()
-        overlay.disappeared(aTemplate)
+    nonisolated func templateDidDisappear(_ aTemplate: CPTemplate, animated: Bool) {
+        Task { @MainActor in
+            diary("did disappear \(type(of: aTemplate)), covered \(screen.presentedTemplate != nil)")
+            opened.first { $0.template === aTemplate }?.stopLoading()
+            overlay.disappeared(aTemplate)
+        }
     }
 }
 
 extension Car: CPNowPlayingTemplateObserver {
-    func nowPlayingTemplateUpNextButtonTapped(_ nowPlayingTemplate: CPNowPlayingTemplate) {
-        let list = makeList("Up next")
-        upNext = list
-        refresh()
-        open(list)
+    nonisolated func nowPlayingTemplateUpNextButtonTapped(_ nowPlayingTemplate: CPNowPlayingTemplate) {
+        Task { @MainActor in
+            let list = makeList("Up next")
+            upNext = list
+            refresh()
+            open(list)
+        }
     }
 }

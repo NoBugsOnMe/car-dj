@@ -23,6 +23,11 @@ xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --
 log="logs/$name.log" result="results/$name.xcresult"
 mkdir -p logs results
 if [ "${CARPLAY:-}" = 1 ]; then
+  # there the car starts the app, not the test, which therefore can't give it the addresses
+  cat > "$(xcrun simctl get_app_container "$udid" com.cardj.app data)/Library/overrides.json" <<'EOF'
+{"CARDJ_DJ_URL": "http://127.0.0.1:8095", "CARDJ_ND_URL": "http://127.0.0.1:4533", "CARDJ_USER": "listener", "CARDJ_PASSWORD": "secret",
+ "CARDJ_TOKEN": "mock-token", "CARDJ_FAKE_MIC": "1", "CARDJ_CAR_GREETING": "for the best passenger there is"}
+EOF
   bash mock/carplay.sh "$udid" || { xcrun simctl delete "$udid"; exit 1; }
   export TEST_RUNNER_CARDJ_CARPLAY=1
   xcrun simctl spawn "$udid" log stream --level debug --style compact --predicate \

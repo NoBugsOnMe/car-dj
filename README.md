@@ -26,6 +26,10 @@ No addresses, logins or tokens are in this repository; they are entered on the p
   stays on the phone up to a limit you choose. When home can't be reached the app says so and offers those songs.
 * **Car and lock screen**: title, artist and cover, seeking, 15 / 30 second skips for long items, heart and "never again".
   Optional: two quick presses of Previous on the steering wheel open the microphone; play when the car connects.
+* **CarPlay**: the app on the car's own screen. "For you" has Talk, what you left unfinished, your buttons, quick picks and your last
+  requests; "Library" has albums, DJ mixes, spoken word, stations and playlists, long lists with letters at the side. Now Playing
+  has a microphone, the heart and "Up next". Requests are recorded with the phone's own microphone there, too. If you like, a greeting
+  is shown when the app opens in the car (Settings, In the car).
 * **Siri and Shortcuts**: "Ask Car DJ for music", "Talk to Car DJ", "Resume", "Next song", "What's playing",
   "Like this song", "Continue my book in Car DJ". Links for automations: `cardj://listen`, `cardj://ask?text=…`,
   `cardj://play`, `cardj://pause`.
@@ -43,12 +47,19 @@ At the same time the tests run on three simulated phones with iOS 16.4, from the
 * `Tests/UI`: a walk through every screen, upright, sideways and with very large text, against `mock/server.py`: a stand-in
   for the computer at home with invented artists, generated covers and generated music. The pictures are the artifacts
   `screenshots …` of each run.
+* `CarWalkTests` does the same on a simulated car's screen, in a job of its own (`CarPlay …`). Only the Simulator's menu can switch
+  that screen on (`mock/carplay.sh`), so a hiccup there doesn't fail the build.
 
 Changes go to the branch `next` first. It builds and tests everything and publishes nothing; its app is the artifact
 `CarDJ-ipa`. A push to `main` runs the same and publishes the build as the release **latest**.
 
 `CarDJ-widget-ipa` is the same app with a microphone for the lock screen and home screen (`Widget/`). It is a package of its
 own because it is untested whether every TrollStore version installs apps with extensions; the normal package has none.
+
+iOS shows an app in the car because of the entitlement `com.apple.developer.carplay-audio` in `entitlements.plist` (TrollStore keeps
+it; from the App Store or with a developer account Apple has to grant it) and opens the scene named in `Info.plist`. What an app may
+show there is made of Apple's templates. For an audio app on iOS 16 those are lists, grids, tab bars, Now Playing, alerts and the voice
+screen; any other one, an action sheet for example, ends the app, so the build looks for them.
 
 To try the app in a simulator against the mock server, start `python3 mock/server.py` and enter
 `http://127.0.0.1:8095`, token `mock-token`, and `http://127.0.0.1:4533`, user `listener`, password `secret`.
@@ -62,6 +73,7 @@ To try the app in a simulator against the mock server, start `python3 mock/serve
 | `CarDJ/Audio` | player, queue, streams, loudness and spectrum, songs kept on the phone, audio session |
 | `CarDJ/Net` | the DJ service, Navidrome (Subsonic API), connection state, covers |
 | `CarDJ/UI`, `CarDJ/Siri` | screens; Siri and Shortcuts |
+| `CarDJ/Car` | the screens in the car (CarPlay) |
 
 ## The DJ service
 

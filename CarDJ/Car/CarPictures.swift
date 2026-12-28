@@ -28,8 +28,8 @@ enum CarPictures {
         let side = CPListItem.maximumImageSize.width
         return draw(side, scale) { _, r in
             UIBezierPath(roundedRect: r, cornerRadius: side * 0.14).addClip()
-            let k = max(side / max(1, image.size.width), side / max(1, image.size.height))       // fills the square, as on the phone
-            let w = image.size.width * k, h = image.size.height * k
+            let k: CGFloat = max(side / max(1, image.size.width), side / max(1, image.size.height))       // fills the square, as on the phone
+            let w: CGFloat = image.size.width * k, h: CGFloat = image.size.height * k
             image.draw(in: CGRect(x: (side - w) / 2, y: (side - h) / 2, width: w, height: h))
         }
     }
@@ -40,7 +40,7 @@ enum CarPictures {
 
     /// The microphone, and rings that run outwards.
     static let listening = moving(15, 1.5) { c, r, t in
-        for k in [t, (t + 0.5).truncatingRemainder(dividingBy: 1)] {
+        for k in [CGFloat(t), CGFloat((t + 0.5).truncatingRemainder(dividingBy: 1))] {
             ring(c, r, 40 + k * (r.width / 2 - 43), UIColor(Color.brandPink).withAlphaComponent(0.75 * (1 - k)))
         }
         disc(c, r, "mic.fill")
@@ -52,15 +52,15 @@ enum CarPictures {
         c.setStrokeColor(UIColor(Color.brandOrange).cgColor)
         c.setLineWidth(5)
         c.setLineCap(.round)
-        c.addArc(center: CGPoint(x: r.midX, y: r.midY), radius: 52, startAngle: t * 2 * .pi, endAngle: t * 2 * .pi + 1.8, clockwise: false)
+        let from = CGFloat(t) * 2 * .pi
+        c.addArc(center: CGPoint(x: r.midX, y: r.midY), radius: 52, startAngle: from, endAngle: from + 1.8, clockwise: false)
         c.strokePath()
     }
 
     /// A heart that beats twice and rests, for the greeting.
     static let heart = moving(16, 1.4) { c, r, t in
         func beat(_ at: Double) -> Double { exp(-pow((t - at) / 0.07, 2)) }
-        let points = 88 * (1 + 0.1 * beat(0.2) + 0.07 * beat(0.45))
-        sign("heart.fill", points, r)
+        sign("heart.fill", CGFloat(88 + 9 * beat(0.2) + 6 * beat(0.45)), r)
         c.setBlendMode(.sourceIn)           // the colours only where the heart is
         fill(c, r, brand)
     }

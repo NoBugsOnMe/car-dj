@@ -137,7 +137,13 @@ final class Settings: ObservableObject {
 /// How the UI tests start the app: addresses of the mock server, a scripted microphone, clean settings.
 enum AppEnvironment {
     #if DEBUG
-    static let overrides = ProcessInfo.processInfo.environment.filter { $0.key.hasPrefix("CARDJ_") }
+    /// Given by the test that starts the app. When the car starts it (CarPlay), nobody can give it anything: then from a file.
+    static let overrides: [String: String] = {
+        let given = ProcessInfo.processInfo.environment.filter { $0.key.hasPrefix("CARDJ_") }
+        let file = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("overrides.json")
+        guard given.isEmpty, let data = try? Data(contentsOf: file) else { return given }
+        return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
+    }()
     #else
     static let overrides: [String: String] = [:]
     #endif
