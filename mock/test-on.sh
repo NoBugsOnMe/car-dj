@@ -29,6 +29,10 @@ if [ "${CARPLAY:-}" = 1 ]; then
 {"CARDJ_DJ_URL": "http://127.0.0.1:8095", "CARDJ_ND_URL": "http://127.0.0.1:4533", "CARDJ_USER": "listener", "CARDJ_PASSWORD": "secret",
  "CARDJ_TOKEN": "mock-token", "CARDJ_FAKE_MIC": "1", "CARDJ_CAR_GREETING": "for the best passenger there is"}
 EOF
+  # its first start takes longest: here instead of in the car, where iOS allows 30 seconds
+  while pgrep -qf update_dyld_sim; do sleep 3; done
+  xcrun simctl launch "$udid" com.cardj.app && sleep 25
+  xcrun simctl terminate "$udid" com.cardj.app
   mkdir -p "shots/$name"
   sudo pmset -a displaysleep 0 || true         # a dark display can't be photographed
   # on some of GitHub's Macs the sound stands still

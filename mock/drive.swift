@@ -201,7 +201,8 @@ let greeting = "for the best passenger there is"            // from mock/test-on
 /// Below the song, on a display of this size.
 func touchMicrophone() { touch(385, 430) }
 
-/// The home screen is left as soon as a touch on the app's icon arrives.
+/// Touches the app's icon until the greeting or the start page is there. (A Mac that is still busy with itself may lose a touch, or
+/// take so long to start the app that iOS gives up.)
 func open() -> Bool {
     // into a corner: in the middle macOS may put questions of its own on top
     simulator("set position of \(carWindow) to {8, 40}")
@@ -209,11 +210,14 @@ func open() -> Bool {
     guard let icon = see("Car DJ", 420) else { return false }
     pause(5)
     _ = look("00-home")
-    for _ in 1...2 {
+    for _ in 1...4 {
         touch(icon.box.midX, icon.box.midY - 90)
-        for _ in 1...4 {
-            pause(3)
-            if find("Messages", in: look()) == nil { return true }
+        let began = Date()
+        pause(4)
+        while Date().timeIntervalSince(began) < 70 {
+            let now = look()
+            if find(greeting, in: now) != nil || find("Say what you want", in: now) != nil { return true }
+            if find("Messages", in: now) != nil, Date().timeIntervalSince(began) > 12 { break }
         }
         byScript.toggle()
     }
