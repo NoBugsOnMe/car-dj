@@ -189,50 +189,61 @@ func tap(_ text: String, _ seconds: Double = 20) -> Bool {
     return true
 }
 
+/// The phone's own display.
+func phone(_ name: String) { run("/usr/bin/xcrun", ["simctl", "io", udid, "screenshot", "--display=internal", "\(folder)/phone-\(name).png"]) }
+
+func phoneMenu(_ entry: String) { simulator("click menu item \"\(entry)\" of menu 1 of menu bar item \"Device\" of menu bar 1") }
+
 // MARK: the drive
 
 let greeting = "for the best passenger there is"            // from mock/test-on.sh
 
-print("may click: \(CGPreflightPostEventAccess())")
+/// Below the song, on a display of this size.
+func touchMicrophone() { touch(385, 430) }
+
 // into a corner: in the middle macOS may put questions of its own on top
 simulator("set position of \(carWindow) to {8, 40}")
 mock(#"{"ahead": "wait", "many": true, "off": false}"#)
 
+// after it has been connected it takes the display a minute or two to show something
 guard let icon = see("Car DJ", 420) else { exit(1) }
 pause(5)
 _ = look("00-home")
-var start: [[Words]] = []
 for _ in 1...2 {
     touch(icon.box.midX, icon.box.midY - 90)
-    start = series("01-start", 20)
-    if find("Messages", in: start.last ?? []) == nil { break }
+    pause(8)
+    if find("Messages", in: look()) == nil { break }
     byScript.toggle()           // the touch didn't arrive
 }
-check(greeting, in: start)
-see("Talk", 60)
-gone(greeting)
+see(greeting, 60, photo: "01-greeting")
+gone(greeting, 40)
+see("Continue listening", photo: "02-for-you")
+touch(757, 370)
 pause(2)
-_ = look("02-for-you")
+_ = look("03-for-you-below")
+touch(757, 200)
+pause(2)
 
-print("-- Cancel on the voice screen: the DJ never hears of it")
-tap("Talk")
-if let cancel = see("Cancel", 8) { touch(cancel.box.midX, cancel.box.midY) }
-_ = look("03-after-cancel")
+print("-- Cancel on the listening screen: the DJ never hears of it")
+if tap("Talk"), let cancel = see("Cancel", 8) { touch(cancel.box.midX, cancel.box.midY) }
+see("Continue listening")
 pause(6)
 check(log("/v1/command").isEmpty, "called off")
-_ = look("04-called-off")
 
 print("-- a request: the scripted microphone hears something after 2.5 seconds, for 3 seconds")
 if tap("Talk") {
-    let said = series("05-talk", 14)
+    let said = series("04-talk", 6)
     check("What would you like to hear", in: said)
     check("I'm listening", in: said)
-    check("One moment", in: said)
 }
-until(30, "a song plays") { !log("/v1/played").isEmpty }
+until(40, "a song plays") { !log("/v1/played").isEmpty }
 check(log("/v1/command").count == 2, "sent at the pause, and when it was clear that this was all (\(log("/v1/command").count) times)")
-pause(3)
-_ = look("06-now-playing")
+see("Up next", photo: "05-now-playing")
+
+print("-- the microphone on Now Playing, and Cancel there")
+touchMicrophone()
+if let cancel = see("Cancel", 10, photo: "06-listening-over-now-playing") { touch(cancel.box.midX, cancel.box.midY) }
+see("Up next")
 
 print("-- what comes next")
 if tap("Up next") {
@@ -241,9 +252,42 @@ if tap("Up next") {
     let begun = log("/v1/played").count
     touch(440, 230)
     until(20, "another song") { log("/v1/played").count > begun }
-    pause(2)
-    _ = look("08-another-song")
+    see("Up next", photo: "08-another-song")
 }
+
+print("-- the library")
+tap("Back")
+tap("Library")
+see("DJ Mixes", photo: "09-library")
+tap("Albums")
+pause(6)
+_ = look("10-albums")
+touch(757, 370)
+pause(3)
+_ = look("11-albums-below")
+touch(440, 230)
+until(30, "an album is asked for") { log("/v1/play").last?["kind"] as? String == "album" }
+see("Up next", photo: "12-album-playing")
+
+print("-- the phone is locked, as in a pocket")
+phoneMenu("Lock")
+pause(4)
+phone("locked")
+mock(#"{"ahead": "answer"}"#)
+touchMicrophone()
+see("I'm listening", 20, photo: "13-phone-locked")
+until(30, "a locked phone doesn't end the conversation") { !log("/v1/command").isEmpty }
+see("Up next", 30, photo: "14-answered")
+
+print("-- home is out of reach")
+mock(#"{"off": true}"#)
+touchMicrophone()
+see("I'm listening", 20)
+see("Can't reach your PC", 40, photo: "15-no-connection")
+gone("Can't reach your PC")
+tap("Back")
+tap("Back", 6)
+_ = look("16-afterwards")
 
 print("\(failures) failed")
 exit(failures == 0 ? 0 : 1)

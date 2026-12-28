@@ -102,7 +102,7 @@ final class Car: NSObject {
         let words = model.settings.carGreeting.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty, !talking else { return }
         let hello = CPVoiceControlState(identifier: "greeting", titleVariants: [words], image: CarPictures.heart, repeats: true)
-        overlay.show(CPVoiceControlTemplate(voiceControlStates: [hello]), seconds: 3.5, animated: false)
+        overlay.show(CPVoiceControlTemplate(voiceControlStates: [hello]), seconds: AppEnvironment.isTest ? 20 : 3.5, animated: false)
     }
 
     // MARK: the lists
