@@ -311,78 +311,107 @@ struct OfflineCard: View {
     }
 }
 
-/// The listener's own buttons: make, rename, reorder, remove.
+/// The listener's own buttons: make, change, reorder, remove.
 struct PresetEditor: View {
     @EnvironmentObject private var settings: Settings
     @EnvironmentObject private var library: Library
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var text = ""
+    @State private var symbol = Self.symbols[0]
+    /// The button being changed; nil: a new one.
+    @State private var changing: Pick?
 
     private static let symbols = ["star.fill", "car.fill", "bolt.fill", "leaf.fill", "moon.stars.fill", "sun.max.fill", "flame.fill", "book.fill", "headphones", "guitars.fill"]
-    @State private var symbol = "star.fill"
 
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    TextField("What to ask, for example “deep house for an hour”", text: $text)
-                    TextField("Name on the button (optional)", text: $title)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(Self.symbols, id: \.self) { s in
-                                Button { symbol = s } label: {
-                                    Image(systemName: s).font(.system(size: 18)).frame(width: 44, height: 44)
-                                        .background(Circle().fill(symbol == s ? Color.surfaceStrong : .clear))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                    Button("Add button") {
-                        let t = text.trimmingCharacters(in: .whitespaces)
-                        settings.presets.append(Pick(title: title.trimmingCharacters(in: .whitespaces).isEmpty ? t : title, symbol: symbol, text: t))
-                        text = ""
-                        title = ""
-                    }
-                    .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
-                } header: { Text("New button") }
-                if !settings.presets.isEmpty {
-                    Section {
-                        ForEach(settings.presets) { p in
-                            HStack(spacing: 14) {
-                                Image(systemName: p.symbol).frame(width: 26)
-                                VStack(alignment: .leading) {
-                                    Text(p.title)
-                                    if p.title != p.text { Text(p.text).font(.footnote).foregroundColor(.secondary) }
-                                }
-                            }
-                            .frame(minHeight: 44)
-                        }
-                        .onMove { settings.presets.move(fromOffsets: $0, toOffset: $1) }
-                        .onDelete { settings.presets.remove(atOffsets: $0) }
-                    } header: { Text("My buttons") } footer: { Text("Drag to reorder. You can also pin a request with the pin next to it, or by holding a quick pick.") }
-                }
-                if !library.recent.isEmpty {
-                    Section {
-                        ForEach(library.recent.filter { !settings.isPinned($0.text) }.prefix(8)) { r in
-                            Button { settings.togglePin(Pick(title: r.name, symbol: "star.fill", text: r.text)) } label: {
-                                Label {
-                                    VStack(alignment: .leading) {
-                                        Text(r.name)
-                                        if !r.ago.isEmpty { Text(r.ago).font(.footnote).foregroundColor(.secondary) }
-                                    }
-                                } icon: { Image(systemName: "plus.circle.fill") }
-                                .foregroundColor(.primary)
-                            }
-                        }
-                    } header: { Text("From what you asked for") }
-                }
+                form
+                if !settings.presets.isEmpty { mine }
+                if !library.recent.isEmpty { asked }
             }
             .environment(\.editMode, .constant(.active))
             .navigationTitle("My buttons")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
         }
+    }
+
+    private var form: some View {
+        Section {
+            TextField("What to ask, for example “deep house for an hour”", text: $text)
+            TextField("Name on the button (optional)", text: $title)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Self.symbols + (Self.symbols.contains(symbol) ? [] : [symbol]), id: \.self) { s in
+                        Button { symbol = s } label: {
+                            Image(systemName: s).font(.system(size: 18)).frame(width: 44, height: 44)
+                                .background(Circle().fill(symbol == s ? Color.surfaceStrong : .clear))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(symbol == s ? .isSelected : [])
+                    }
+                }
+            }
+            Button(changing == nil ? "Add button" : "Save", action: save)
+                .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+            if changing != nil { Button("Cancel", role: .cancel) { edit(nil) } }
+        } header: { Text(changing == nil ? "New button" : "Change button") }
+    }
+
+    private var mine: some View {
+        Section {
+            ForEach(settings.presets) { p in
+                HStack(spacing: 14) {
+                    Image(systemName: p.symbol).frame(width: 26)
+                    VStack(alignment: .leading) {
+                        Text(p.title)
+                        if p.title != p.text { Text(p.text).font(.footnote).foregroundColor(.secondary) }
+                    }
+                    Spacer(minLength: 0)
+                    Button { edit(p) } label: { Image(systemName: "pencil").frame(width: 44, height: 44) }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Change \(p.title)")
+                }
+                .frame(minHeight: 44)
+            }
+            .onMove { settings.presets.move(fromOffsets: $0, toOffset: $1) }
+            .onDelete { settings.presets.remove(atOffsets: $0) }
+        } header: { Text("My buttons") } footer: { Text("Drag to reorder. You can also pin a request with the pin next to it, or by holding a quick pick.") }
+    }
+
+    private var asked: some View {
+        Section {
+            ForEach(library.recent.filter { !settings.isPinned($0.text) }.prefix(8)) { r in
+                Button { settings.togglePin(Pick(title: r.name, symbol: "star.fill", text: r.text)) } label: {
+                    Label {
+                        VStack(alignment: .leading) {
+                            Text(r.name)
+                            if !r.ago.isEmpty { Text(r.ago).font(.footnote).foregroundColor(.secondary) }
+                        }
+                    } icon: { Image(systemName: "plus.circle.fill") }
+                    .foregroundColor(.primary)
+                }
+            }
+        } header: { Text("From what you asked for") }
+    }
+
+    private func edit(_ p: Pick?) {
+        changing = p
+        text = p?.text ?? ""
+        title = p.map { $0.title == $0.text ? "" : $0.title } ?? ""
+        symbol = p?.symbol ?? Self.symbols[0]
+    }
+
+    private func save() {
+        let words = text.trimmingCharacters(in: .whitespaces), name = title.trimmingCharacters(in: .whitespaces)
+        let new = Pick(title: name.isEmpty ? words : name, symbol: symbol, text: words)
+        if let old = changing, let i = settings.presets.firstIndex(of: old) {
+            settings.presets[i] = new
+        } else if !settings.presets.contains(new) {
+            settings.presets.append(new)
+        }
+        edit(nil)
     }
 }

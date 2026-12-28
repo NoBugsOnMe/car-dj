@@ -132,22 +132,34 @@ final class PhoneMicrophone: Microphone {
 /// Quiet, some "speech", quiet: for the UI tests, where there is no microphone.
 @MainActor
 final class ScriptedMicrophone: Microphone {
-    private var began = Date()
+    /// Counts the readings instead of the seconds: a test machine that hangs for a moment must not miss the speech.
+    private var readings = 0
+    private var ended: Date?
 
     func prepare() {}
-    func start() throws { began = Date() }
-    var time: Double { Date().timeIntervalSince(began) }
+    func start() throws {
+        readings = 0
+        ended = nil
+    }
+
+    var time: Double { Double(readings) * 0.05 + (ended.map { Date().timeIntervalSince($0) } ?? 0) }
 
     func level() -> Float {
+        readings += 1
         let t = time
-        guard t > 3.4, t < 6.4 else { return -52 + Float.random(in: -2...2) }
+        guard t > 2.5, t < 5.5 else { return -52 + Float.random(in: -2...2) }
         return -24 + 7 * Float(sin(t * 13)) + Float.random(in: -3...3)
     }
 
     let cutsWork = true
     func cut() -> Data? { Data(repeating: 7, count: 6000) }
-    func finish() -> Data? { Data(repeating: 8, count: 6000) }
-    func cancel() {}
+
+    func finish() -> Data? {
+        ended = Date()
+        return Data(repeating: 8, count: 6000)
+    }
+
+    func cancel() { ended = Date() }
     func discard() {}
 }
 #endif

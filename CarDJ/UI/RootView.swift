@@ -12,11 +12,13 @@ struct RootView: View {
         ZStack {
             Backdrop()
             NowPlayingView()
-            if talk.showing {
-                ListeningView()
-                    .transition(calm ? .opacity : .opacity.combined(with: .scale(scale: 1.04)))
-                    .zIndex(2)
-            }
+            // It is always there and only shown and hidden. Coming and going with an animation, it once stayed behind
+            // invisibly and caught every touch.
+            ListeningView(on: talk.showing)
+                .opacity(talk.showing ? 1 : 0)
+                .scaleEffect(talk.showing || calm ? 1 : 1.04)
+                .allowsHitTesting(talk.showing)
+                .accessibilityHidden(!talk.showing)
         }
         .overlay(alignment: .bottom) { if model.sheet == nil { NoticeView().padding(.bottom, 150) } }
         .animation(.easeOut(duration: 0.22), value: talk.showing)

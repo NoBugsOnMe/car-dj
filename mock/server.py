@@ -68,7 +68,7 @@ def build():
         for n in names:
             i = sid(artist, n)
             SONGS[i] = {"id": i, "title": n, "artist": artist, "album": album, "duration": rng.randint(172, 412), "year": year, "cover": cover,
-                        "kind": "song", "gain": round(rng.uniform(-7, 2), 1), "start": 0.0, "end": None, "liked": rng.random() < 0.2}
+                        "kind": "song", "gain": round(rng.uniform(-7, 2), 1), "start": 4.2 if n == "Overdrive" else 0.3, "end": None, "liked": rng.random() < 0.2}
             ids.append(i)
         by_artist[artist] = ids
         add("album", album, f"{artist} · {year} · {len(ids)} songs", ids, cover)
@@ -201,6 +201,8 @@ def stream(song, offset):
     if offset and data:
         at = int(len(data) * ((offset % 60) / 75))
         at = data.find(b"\xff\xf1", at) if data.find(b"\xff\xf1", at) >= 0 else data.find(b"\xff\xf9", at)
+    if song.startswith("short"):        # breaks off after six seconds
+        return (data[max(0, at):] + data)[:len(data) * 6 // 75]
     return data[max(0, at):] + data * 5
 
 

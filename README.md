@@ -16,8 +16,8 @@ No addresses, logins or tokens are in this repository; they are entered on the p
 * **Now playing** with large controls, colours taken from the cover, a live visualizer (bars or a wave, tap it), and the
   DJ's answer. Misheard? Tap what you meant, or go back to what was playing.
 * **Mixes and audiobooks** go on where you stopped, with 15 / 30 second jumps and playback speed for spoken word.
-* **Library**: albums, artists, DJ mixes, spoken word, stations, playlists; search; quick picks, your last requests, and
-  your own buttons.
+* **Library**: albums, artists, DJ mixes, spoken word, stations, playlists, styles; search; quick picks, your last requests,
+  and your own buttons.
 * **Queue**: reorder, remove, play next, save as a playlist.
 * **Sound**: even loudness with a peak limiter (it never distorts), silence between songs skipped.
 * **Dead zones**: the next songs are loaded ahead, and everything you have heard stays on the phone up to a limit you choose.
@@ -34,9 +34,10 @@ There is no Xcode project in the repository and no Mac needed: GitHub Actions (`
 project from `project.yml` with XcodeGen, builds it unsigned for iOS 16.4, checks that the binary's minimum OS is 16.4
 and that no newer API is used, and fake-signs it with `ldid` (`entitlements.plist`) for TrollStore.
 
-At the same time the tests run on three simulated phones, from the smallest to the largest, two of them with iOS 16.4:
+At the same time the tests run on three simulated phones with iOS 16.4, from the smallest to the largest:
 
-* `Tests/Unit`: reading the service's answers, the queue, the end-of-speech rule, loudness, offline songs, colours.
+* `Tests/Unit`: reading the service's answers, the queue, the end-of-speech rule and the head start at a pause (with a
+  scripted microphone, and with the real recorders), playing real sound through the loudness control, offline songs, colours.
 * `Tests/UI`: a walk through every screen, upright, sideways and with very large text, against `mock/server.py`: a stand-in
   for the computer at home with invented artists, generated covers and generated music. The pictures are the artifacts
   `screenshots …` of each run.

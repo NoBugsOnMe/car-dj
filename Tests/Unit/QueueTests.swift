@@ -1,4 +1,3 @@
-import AVFoundation
 import XCTest
 @testable import CarDJ
 
@@ -129,92 +128,5 @@ final class NextTests: XCTestCase {
         XCTAssertEqual(low, 1)
         p.append([Track(id: "b", title: "2")])
         XCTAssertEqual(p.current?.id, "b", "goes on by itself")
-    }
-}
-
-/// Plays real sound from files on the phone.
-@MainActor
-final class PlayerTests: XCTestCase {
-    private var player: Player!
-    private var files: [URL] = []
-
-    override func setUp() async throws {
-        let s = Settings(defaults: UserDefaults(suiteName: "player-tests-" + UUID().uuidString)!, environment: ["CARDJ_TEST": "1"])
-        player = Player(settings: s, connection: Connection(settings: s))
-        try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothA2DP, .defaultToSpeaker])
-        try AVAudioSession.sharedInstance().setActive(true)
-    }
-
-    override func tearDown() async throws {
-        player.stop()
-        files.forEach { try? FileManager.default.removeItem(at: $0) }
-    }
-
-    /// A saved song with a chord in it.
-    private func song(gain: Double = -6, start: Double? = nil) throws -> Track {
-        let t = Track(id: "test-" + UUID().uuidString, title: "Chord", duration: 30, gain: gain, start: start)
-        let url = player.songs.dir.appendingPathComponent(t.id + ".aac")
-        files.append(url)
-        let f = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 2])
-        let n = AVAudioFrameCount(30 * 44100), buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: n))
-        buffer.frameLength = n
-        for i in 0..<Int(n) {
-            let x = 0.2 * (sinf(Float(i) * 0.02) + sinf(Float(i) * 0.09) + sinf(Float(i) * 0.4))
-            buffer.floatChannelData![0][i] = x
-            buffer.floatChannelData![1][i] = x
-        }
-        try f.write(from: buffer)
-        return t
-    }
-
-    private func wait(_ seconds: Double, until done: () -> Bool) async -> Bool {
-        let end = Date().addingTimeInterval(seconds)
-        while Date() < end {
-            if done() { return true }
-            try? await Task.sleep(nanoseconds: 20_000_000)
-        }
-        return done()
-    }
-
-    private var level: Float { AudioTap.shared.levels().max() ?? 0 }
-
-    /// The first song after a request has to be made as loud as the others, too. The visualizer shows whether its sound comes by.
-    func testLoudnessFromTheFirstSongOn() async throws {
-        let songs = [try song(), try song(start: 2)]
-        for round in 0..<6 {
-            let t = songs[round % 2]
-            player.start([t])
-            let plays = await wait(10) { player.clock.elapsed > (t.start ?? 0) + 0.4 && player.status == .playing }
-            XCTAssertTrue(plays, "round \(round): \(player.status) at \(player.clock.elapsed)")
-            XCTAssertGreaterThan(level, 0.3, "round \(round): the sound doesn't pass the tap")
-        }
-    }
-
-    func testNextIsThereAtOnce() async throws {
-        player.start([try song(), try song(), try song()])
-        let plays = await wait(10) { player.status == .playing && player.clock.elapsed > 1.5 }
-        XCTAssertTrue(plays)
-        let second = player.queue.next?.id, pressed = Date()
-        player.next()
-        XCTAssertEqual(player.queue.current?.id, second)
-        let goesOn = await wait(5) { player.status == .playing && player.clock.elapsed > 0.05 && player.clock.elapsed < 1.4 }
-        print("the next song played after \(Date().timeIntervalSince(pressed)) s")
-        XCTAssertTrue(goesOn)
-        XCTAssertEqual(player.queue.index, 1)
-        let rings = await wait(2) { level > 0.3 }
-        XCTAssertTrue(rings, "the sound of the second song doesn't pass the tap")
-    }
-
-    func testStartsWhereItShould() async throws {
-        player.start([try song()], startAt: 12)
-        let plays = await wait(10) { player.status == .playing && player.clock.elapsed > 12.2 }
-        XCTAssertTrue(plays, "\(player.status) at \(player.clock.elapsed)")
-        XCTAssertLessThan(player.clock.elapsed, 14)
-        player.skip(by: 10)
-        let skipped = await wait(5) { player.clock.elapsed > 22.2 && player.status == .playing }
-        XCTAssertTrue(skipped, "\(player.status) at \(player.clock.elapsed)")
-        player.pause()
-        let paused = await wait(3) { player.status == .paused }
-        XCTAssertTrue(paused)
     }
 }

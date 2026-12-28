@@ -57,6 +57,7 @@ final class Player: ObservableObject {
     /// An AVPlayerItem and what it plays. `offset`: where in the song the audio we asked for begins.
     private struct Loaded {
         let item: AVPlayerItem
+        let asset: AVURLAsset
         let entry: UUID
         let offset: Double
         let local: Bool
@@ -79,6 +80,8 @@ final class Player: ObservableObject {
     /// Loading must not take forever, and iOS must not put the app to sleep in the background while it is silent.
     private var patience: Task<Void, Never>?
     private var background = UIBackgroundTaskIdentifier.invalid
+    /// A jump in a stream is about to happen.
+    private var jump: Task<Void, Never>?
     private var awaitingSound = false
     private var startedID: UUID?
     private var lastProgress = Date.distantPast
@@ -234,7 +237,6 @@ final class Player: ObservableObject {
         if let l = currentLoaded, l.item.status != .readyToPlay || l.seek > 0 {
             setStatus(.loading)
         } else {
-            if let l = currentLoaded { attachTap(l) }
             av.play()
         }
         statusChanged()
@@ -244,7 +246,8 @@ final class Player: ObservableObject {
         wantsPlay = false
         goOnWithMore = false
         av.pause()
-        if status == .waiting { setStatus(.paused) }
+        // nothing was playing yet, so AVPlayer has nothing to report
+        if status == .waiting || status == .loading { setStatus(.paused) }
         reportProgress(force: true)
         onChange?()
     }
@@ -312,19 +315,24 @@ final class Player: ObservableObject {
             resumeAt = t
             return
         }
-        let inside = t - l.offset
-        if l.local && l.item.status != .readyToPlay {
-            var later = l               // AVFoundation refuses to move an item that isn't ready: as soon as it is
-            later.seek = max(0.01, inside)
-            loaded[ObjectIdentifier(l.item)] = later
-        } else if l.item.status == .readyToPlay && (l.local || (inside >= 0 && canSeek(l.item, to: inside))) {
-            l.item.seek(to: CMTime(seconds: inside, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+        if !l.local {
+            // One can't move around in a converted stream: AVFoundation takes that for its end. Navidrome makes a new one that
+            // begins there (or the song is on the phone by now). Several quick presses of "+30 s" are one jump.
+            jump?.cancel()
+            jump = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard !Task.isCancelled, let self else { return }
+                self.load(from: t)
+                if self.wantsPlay { self.play() }
+            }
+        } else if l.item.status == .readyToPlay {
+            l.item.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
                 Task { @MainActor in self?.updateNowPlaying() }
             }
         } else {
-            // not received yet: ask Navidrome for the song from there on
-            load(from: t)
-            if wantsPlay { play() }
+            var later = l               // AVFoundation refuses to move an item that isn't ready: as soon as it is
+            later.seek = max(0.01, t)
+            loaded[ObjectIdentifier(l.item)] = later
         }
         updateNowPlaying()
         onChange?()
@@ -422,9 +430,9 @@ final class Player: ObservableObject {
             local = true
         } else {
             // In the middle: Navidrome cuts off what comes before, in whole seconds. The DJ asks Navidrome for the same stream
-            // when it picks a song, so the conversion is already under way; that only helps if nothing differs, so the
-            // silence at the beginning is skipped here instead.
-            offset = position != nil && begin >= 1 ? begin.rounded(.down) : 0
+            // when it picks a song, so the conversion is already under way; that only helps if nothing differs, so a short
+            // silence at the beginning stays.
+            offset = begin >= (position == nil ? 3 : 1) ? begin.rounded(.down) : 0
             let kbps = connection.metered ? settings.cellularQuality : 256
             guard let url = subsonic.streamURL(t.id, kbps: kbps, offset: offset) else { return nil }
             // the stream is plain AAC without a file extension: tell AVFoundation the type
@@ -438,8 +446,8 @@ final class Player: ObservableObject {
             item.forwardPlaybackEndTime = CMTime(seconds: end + 0.2 - offset, preferredTimescale: 600)
         }
         let id = ObjectIdentifier(item)
-        let l = Loaded(item: item, entry: entry.id, offset: offset, local: local, gain: settings.evenLoudness ? t.gain ?? 0 : 0,
-                       seek: offset == 0 && begin > 0.25 ? begin : 0)
+        let l = Loaded(item: item, asset: asset, entry: entry.id, offset: offset, local: local, gain: settings.evenLoudness ? t.gain ?? 0 : 0,
+                       seek: local && begin > 0.25 ? begin : 0)
         loaded[id] = l
         itemWatch[id] = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             Task { @MainActor in self?.itemStatusChanged(item) }
@@ -447,10 +455,14 @@ final class Player: ObservableObject {
         return l
     }
 
-    /// Loudness and the visualizer. This has to be there before the first sound: AVFoundation may ignore it later.
-    private func attachTap(_ l: Loaded) {
-        guard l.item.audioMix == nil, let track = l.item.tracks.compactMap(\.assetTrack).first(where: { $0.mediaType == .audio }) else { return }
-        l.item.audioMix = AudioTap.shared.audioMix(for: track, gain: l.gain)
+    /// Loudness and the visualizer have to be in place before AVPlayer sees the item (`insert`): it may ignore them later.
+    private func prepare(_ l: Loaded, then insert: @escaping @MainActor (Player) -> Void) {
+        Task { [weak self] in
+            let track = try? await l.asset.loadTracks(withMediaType: .audio).first
+            guard let self, self.loaded[ObjectIdentifier(l.item)] != nil else { return }        // no longer wanted
+            if let track { l.item.audioMix = AudioTap.shared.audioMix(for: track, gain: l.gain) }
+            insert(self)        // even without a track: the item then says what is wrong
+        }
     }
 
     private func unloadAll() {
@@ -463,36 +475,35 @@ final class Player: ObservableObject {
 
     /// (Re)loads the current song from `position`, and the next one behind it.
     private func load(from position: Double?) {
+        jump?.cancel()
+        jump = nil
         unloadAll()
         guard let e = queue.current, let l = make(e, from: position) else { return }
         clock.elapsed = l.offset + l.seek
         clock.duration = e.track.duration
         watchLoading()
-        av.insert(l.item, after: nil)
-        loadNext()
+        prepare(l) { p in
+            p.av.insert(l.item, after: nil)
+            p.loadNext()
+        }
     }
 
     /// Makes sure the song after the current one is the one in the queue.
     private func loadNext() {
-        guard let cur = currentLoaded?.item else { return }
-        for item in av.items() where item !== cur {
-            if loaded[ObjectIdentifier(item)]?.entry == queue.next?.id { continue }
-            av.remove(item)
-            forget(item)
+        guard let cur = currentLoaded?.item, av.items().contains(cur) else { return }
+        for l in loaded.values where l.item !== cur && l.entry != queue.next?.id {
+            if av.items().contains(l.item) { av.remove(l.item) }
+            forget(l.item)
         }
-        if av.items().count < 2, let n = queue.next, let l = make(n, from: nil) { av.insert(l.item, after: cur) }
+        guard let n = queue.next, !loaded.values.contains(where: { $0.entry == n.id }), let l = make(n, from: nil) else { return }
+        prepare(l) { p in
+            if p.queue.next?.id == l.entry, p.av.canInsert(l.item, after: cur) { p.av.insert(l.item, after: cur) } else { p.forget(l.item) }
+        }
     }
 
     private func forget(_ item: AVPlayerItem) {
         loaded[ObjectIdentifier(item)] = nil
         itemWatch[ObjectIdentifier(item)] = nil
-    }
-
-    private func canSeek(_ item: AVPlayerItem, to seconds: Double) -> Bool {
-        item.seekableTimeRanges.contains {
-            let r = $0.timeRangeValue
-            return r.start.seconds - 0.5 <= seconds && seconds <= r.end.seconds - 1
-        }
     }
 
     // MARK: AVFoundation's news
@@ -502,7 +513,6 @@ final class Player: ObservableObject {
         guard var l = loaded[id] else { return }
         switch item.status {
         case .readyToPlay:
-            attachTap(l)
             if l.seek > 0 {
                 let to = l.seek
                 l.seek = 0
@@ -525,9 +535,7 @@ final class Player: ObservableObject {
     }
 
     private func currentItemChanged() {
-        guard let item = av.currentItem, let l = loaded[ObjectIdentifier(item)] else { return }
-        for old in loaded.values where old.item !== item && !av.items().contains(old.item) { forget(old.item) }
-        guard queue.current?.id != l.entry else { return }
+        guard let item = av.currentItem, let l = loaded[ObjectIdentifier(item)], queue.current?.id != l.entry else { return }
         if long, let t = current { onProgress?(t, clock.duration, clock.duration) }      // heard to the end
         guard queue.advance(to: l.entry) else { return }
         attempts = 0
@@ -540,7 +548,9 @@ final class Player: ObservableObject {
 
     private func itemEnded(_ item: AVPlayerItem?) {
         guard let item, let l = loaded[ObjectIdentifier(item)], l.entry == queue.current?.id else { return }
-        if sleep == .afterTrack {
+        if brokeOff(l) {
+            recover()
+        } else if sleep == .afterTrack {
             sleep = nil
             av.actionAtItemEnd = .advance
             wantsPlay = false
@@ -564,7 +574,17 @@ final class Player: ObservableObject {
             clock.elapsed = 0
             setStatus(.paused)
             onQueueLow?()
+        } else if !av.items().contains(where: { loaded[ObjectIdentifier($0)]?.entry == queue.next?.id }) {
+            play(at: queue.index + 1)       // the next song hasn't got that far yet
         }
+    }
+
+    /// The stream ended long before the song does: the connection broke.
+    private func brokeOff(_ l: Loaded) -> Bool {
+        guard !l.local else { return false }
+        let end = l.item.forwardPlaybackEndTime
+        let planned = end.isValid ? l.offset + end.seconds : clock.duration
+        return planned - clock.elapsed > max(30, planned * 0.1)
     }
 
     /// A song that can't be played: try again from the same place, then find out whether it is the song or the connection.
@@ -624,7 +644,7 @@ final class Player: ObservableObject {
     }
 
     private func tick() {
-        guard let l = currentLoaded, l.seek == 0, l.item === av.currentItem else { return }
+        guard jump == nil, let l = currentLoaded, l.seek == 0, l.item === av.currentItem else { return }
         let t = av.currentTime().seconds
         guard t.isFinite else { return }
         let now = l.offset + max(0, t)

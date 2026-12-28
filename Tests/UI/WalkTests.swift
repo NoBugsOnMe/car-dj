@@ -164,6 +164,16 @@ final class WalkTests: XCTestCase {
         photo("22-library-styles")
         for _ in 0..<6 { app.swipeDown() }
 
+        // pin a request, then change its button
+        app.buttons["My buttons"].firstMatch.tap()
+        let request = app.collectionViews.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Trip Hop'")).firstMatch
+        if wait(request, 5, "recent request") { request.tap() }
+        let pencil = app.buttons["Change Trip Hop"].firstMatch
+        if wait(pencil, 4, "change button") { pencil.tap() }
+        pause(0.6)
+        photo("28-my-buttons")
+        app.navigationBars["My buttons"].buttons["Done"].tap()
+        pause(0.8)
         let field = app.searchFields.firstMatch
         wait(field, 5, "search field")
         field.tap()

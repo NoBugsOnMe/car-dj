@@ -2,6 +2,8 @@ import SwiftUI
 
 /// Covers the screen while the DJ listens and until it has understood. Tap anywhere to send at once, swipe down or X to cancel.
 struct ListeningView: View {
+    /// To be seen at all.
+    let on: Bool
     @EnvironmentObject private var talk: Talk
     @EnvironmentObject private var settings: Settings
     @Environment(\.verticalSizeClass) private var height
@@ -15,7 +17,7 @@ struct ListeningView: View {
     var body: some View {
         let low = height == .compact
         let content = Group {
-            LevelRing(meter: talk.meter, listening: talk.isListening)
+            LevelRing(meter: talk.meter, listening: talk.isListening, on: on)
                 .frame(width: low ? 210 : 280, height: low ? 210 : 280)
             VStack(spacing: 12) {
                 Text(title)
@@ -50,9 +52,9 @@ struct ListeningView: View {
                 withAnimation(.spring()) { drag = 0 }
             })
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .onChange(of: on) { if $0 { example = Self.examples.randomElement() ?? "" } }
         .accessibilityElement(children: .contain)
         .accessibilityAction(.escape) { talk.cancel() }
-        .accessibilityIdentifier("listening")
     }
 
     private var title: String {
@@ -73,6 +75,7 @@ struct ListeningView: View {
 private struct LevelRing: View {
     let meter: MicMeter
     let listening: Bool
+    let on: Bool
     @Environment(\.accessibilityReduceMotion) private var calm
     @StateObject private var state = Follow()
 
@@ -91,7 +94,7 @@ private struct LevelRing: View {
 
     var body: some View {
         ZStack {
-            TimelineView(.animation(minimumInterval: AppEnvironment.frame(calm ? 15 : 60), paused: false)) { t in
+            TimelineView(.animation(minimumInterval: AppEnvironment.frame(calm ? 15 : 60), paused: !on)) { t in
                 Canvas { ctx, size in
                     let v = state.step(listening ? meter.strength : 0, t.date)
                     draw(ctx, size, v, t.date.timeIntervalSinceReferenceDate)
@@ -100,7 +103,7 @@ private struct LevelRing: View {
             Circle().fill(LinearGradient.brand).frame(width: 118, height: 118)
                 .shadow(color: Color.brandPink.opacity(0.5), radius: 22)
             Image(systemName: listening ? "mic.fill" : "waveform").font(.system(size: 48, weight: .semibold)).foregroundColor(.white)
-            if !listening { WorkingRing(size: 146) }
+            if on && !listening { WorkingRing(size: 146) }
         }
         .accessibilityHidden(true)
     }
