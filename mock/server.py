@@ -12,6 +12,7 @@ import os
 import random
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -46,15 +47,16 @@ GENRES = ["Trance", "Rock", "House", "Hip Hop", "Trip Hop", "Reggae", "Jazz", "A
           "Classical", "Folk", "Techno", "Dub", "Blues"]
 
 SONGS, ITEMS, IN = {}, {}, {}
+MORE = {}               # albums for a list as long as a real one, see MODE
 
 
 def sid(*parts):
     return hashlib.md5("|".join(map(str, parts)).encode()).hexdigest()[:20]
 
 
-def add(kind, title, subtitle, tracks, cover=None, **more):
+def add(kind, title, subtitle, tracks, cover=None, to=ITEMS, **more):
     key = sid(kind, title)
-    ITEMS[kind, key] = {"kind": kind, "key": key, "title": title, "subtitle": subtitle, "cover": cover or (tracks[0] if tracks else None),
+    to[kind, key] = {"kind": kind, "key": key, "title": title, "subtitle": subtitle, "cover": cover or (tracks[0] if tracks else None),
                         "count": len(tracks), "duration": sum(SONGS[t]["duration"] for t in tracks), **more}
     IN[kind, key] = tracks
     return key
@@ -96,6 +98,10 @@ def build():
     for n, g in enumerate(GENRES):
         add("genre", g, f"{2310 // (n + 2)} songs", rng.sample(songs, 9))
         ITEMS["genre", sid("genre", g)]["cover"] = None
+    for a in ("Amber Broken Crystal Distant Electric Falling Golden Hollow Ivory Jade Kindred Lonely Midnight Neon Open Paper Quiet Restless Silver "
+              "Tender Under Velvet Winter Xenon Yellow Zero").split():
+        for b in "Arcade Bridges Coast Dreams Engines Fields Gardens Horizon Islands Journeys Letters Mirrors Nights Oceans Parade Rivers Signals".split():
+            add("album", f"{a} {b}", f"{rng.choice(ALBUMS)[1]} · {rng.randint(1965, 2024)} · 10 songs", rng.sample(songs, 10), sid(a, b), to=MORE)
     return songs
 
 
@@ -212,8 +218,9 @@ def stream(song, offset):
 
 STATE = {"queue": [], "before": None, "n": 0, "log": []}
 # What happens to a request sent at the first pause (`ahead`): "answer", "wait", "slow" (no answer for 5 s) or "fail".
+# "many": hundreds of albums more in the list of all albums, from A to Z. "off": as if the PC were switched off.
 # Set with POST /mock {"ahead": "wait"}, which also empties the log.
-MODE = {"ahead": "answer"}
+MODE = {"ahead": "answer", "many": False, "off": False}
 HEARD = set()           # (ticket, parts): the same recording is only listened to once
 EARLY = {}              # ticket -> how things were before the request was carried out at a pause
 
@@ -232,7 +239,7 @@ def answer(ids, title, summary, **more):
 
 
 def play_item(kind, key, start=None, shuffle=False, restart=False):
-    item, ids = ITEMS[kind, key], list(IN[kind, key])
+    item, ids = ITEMS.get((kind, key)) or MORE[kind, key], list(IN[kind, key])
     if kind == "song":
         ids = [key]
     if shuffle:
@@ -318,6 +325,12 @@ class Base(BaseHTTPRequestHandler):
 
 
 class DJ(Base):
+    def off(self):
+        if MODE["off"]:
+            self.close_connection = True
+            self.connection.shutdown(socket.SHUT_RDWR)
+        return MODE["off"]
+
     def allowed(self):
         if self.headers.get("X-Client", "").startswith("cardj/2") and self.headers.get("Authorization") == f"Bearer {TOKEN}":
             return True
@@ -327,6 +340,8 @@ class DJ(Base):
     def do_GET(self):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if u.path != "/log" and self.off():
+            return None
         if u.path == "/v1/health":
             return self.send({"ok": True, "tracks": 15301, "planner": "mock", "version": "2.0", "counts": {k: sum(x == k for x, _ in ITEMS) for k, _ in ITEMS}})
         if u.path == "/log":                                   # what the app told us, for the tests
@@ -339,7 +354,8 @@ class DJ(Base):
             return self.send({"default": "af_nicole", "voices": [{"id": "af_nicole", "name": "Nicole (American, whispery)"}, {"id": "bf_emma", "name": "Emma (British)"}]})
         if u.path == "/v1/browse":
             text = q.get("q", "").lower()
-            found = [v for (k, _), v in ITEMS.items() if k == q.get("kind") and text in (v["title"] + v["subtitle"]).lower()]
+            everything = {**ITEMS, **MORE} if MODE["many"] else ITEMS
+            found = [v for (k, _), v in everything.items() if k == q.get("kind") and text in (v["title"] + v["subtitle"]).lower()]
             if q.get("sort") == "name" and q.get("kind") != "genre":
                 found.sort(key=lambda v: v["title"])
             o, n = int(q.get("offset", 0)), int(q.get("limit", 60))
@@ -369,7 +385,7 @@ class DJ(Base):
             MODE.update(json.loads(raw))
             STATE["log"].clear()
             return self.send({"ok": True})
-        if not self.allowed():
+        if self.off() or not self.allowed():
             return None
         audio = raw.count(b'name="audio"') if self.headers.get("Content-Type", "").startswith("multipart/") else 0
         if audio:

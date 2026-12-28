@@ -63,8 +63,9 @@ enum CarColour: Hashable {
     /// 0...1, around the colour wheel.
     case hue(Double)
 
-    /// Always the same for the same thing, and the same as on the phone.
-    static func of(_ seed: String) -> CarColour { .hue(Double(CoverView.Placeholder.hash(seed) % 360) / 360) }
+    /// Always the same for the same thing, and nearly the same as on the phone: in 24 steps, so that hundreds of lines need few
+    /// pictures.
+    static func of(_ seed: String) -> CarColour { .hue(Double(CoverView.Placeholder.hash(seed) % 360 / 15) / 24) }
 }
 
 enum CarLists {
@@ -82,6 +83,7 @@ enum CarLists {
         var saved = 0
     }
 
+    /// Short sections: some cars show only the first twelve lines while driving.
     static func forYou(_ s: Start) -> [CarSection] {
         var out: [CarSection] = []
         func add(_ title: String?, _ rows: [CarRow]) { if !rows.isEmpty { out.append(CarSection(title: title, rows: rows)) } }
@@ -97,7 +99,7 @@ enum CarLists {
         if let t = s.paused { first.append(song(t, title: "Resume", detail: [t.title, t.artist], symbol: "play.fill", action: .resume)) }
         add(nil, first)
         add("My buttons", buttons(s.presets))
-        add("Continue listening", s.home.unfinished.map(line))
+        add("Continue listening", s.home.unfinished.prefix(4).map(line))
         add("Quick picks", buttons(s.picks))
         add("Ask again", s.recent.prefix(6).map {
             CarRow(title: $0.name, detail: $0.ago, symbol: "arrow.clockwise", colour: .grey, action: .ask($0.text))
@@ -129,7 +131,10 @@ enum CarLists {
 
     /// A to Z, or "#". As the DJ sorts: signs and "The" in front don't count, and names that begin with a number come last.
     static func letter(of title: String) -> String {
-        let plain = title.applyingTransform(StringTransform("Any-Latin; Latin-ASCII; Lower"), reverse: false) ?? title.lowercased()      // "Ænima" -> "aenima"
+        var plain = title.prefix(40).lowercased()
+        if !plain.utf8.allSatisfy({ $0 < 128 }) {
+            plain = plain.applyingTransform(StringTransform("Any-Latin; Latin-ASCII"), reverse: false) ?? plain         // "ænima" -> "aenima"
+        }
         var s = Substring(plain).drop { !$0.isLetter && !$0.isNumber }
         if let article = ["the ", "an ", "a "].first(where: { s.hasPrefix($0) }) {
             let rest = s.dropFirst(article.count).drop { !$0.isLetter && !$0.isNumber }

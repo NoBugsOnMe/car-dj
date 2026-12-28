@@ -198,8 +198,8 @@ final class AppModel: ObservableObject {
 
     /// To be seen on the phone, and on the car's own screen (CarPlay). With the app open in the car, iOS counts it as being in
     /// front even while the phone is locked: it may use the microphone.
-    private var isOnPhone = false
-    private var isInCar = false
+    private var isOnPhone = false { didSet { updateIdleTimer() } }
+    private var isInCar = false { didSet { updateIdleTimer() } }
 
     func becameActive() {
         isOnPhone = true
@@ -270,7 +270,8 @@ final class AppModel: ObservableObject {
     private func updateIdleTimer() {
         let charging = [.charging, .full].contains(UIDevice.current.batteryState)
         let awake = settings.keepAwake == .always || (settings.keepAwake == .charging && charging)
-        UIApplication.shared.isIdleTimerDisabled = awake && player.isPlaying
+        // open only on the car's screen: the phone may go dark
+        UIApplication.shared.isIdleTimerDisabled = awake && player.isPlaying && (isOnPhone || !isInCar)
     }
 
     private func audioEvent(_ e: AudioSession.Event) {

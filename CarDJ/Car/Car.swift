@@ -36,8 +36,9 @@ final class Car: NSObject {
     /// Lists opened from there.
     private var opened: [CarList] = []
     private var upNext: CarList?
-    /// What was browsed on this drive, to be there at once the next time.
-    private var browsed: [Item.Kind: [CarSection]] = [:]
+    /// The library's lists, once they have been fetched on this drive.
+    private var fetched: [Item.Kind: [CarSection]] = [:]
+    private var fetching: Task<Void, Never>?
     private var saved = 0
     private var buttons: String?
 
@@ -73,10 +74,12 @@ final class Car: NSObject {
         now.add(self)
         now.upNextTitle = "Up next"
         watch()
+        fetchAhead()
     }
 
     func close() {
         watches.removeAll()
+        fetching?.cancel()
         CPNowPlayingTemplate.shared.remove(self)
         ([forYou, library] + opened).forEach { $0.stopLoading() }
         model.closedInCar()
@@ -168,12 +171,23 @@ final class Car: NSObject {
 
     private func browse(_ kind: Item.Kind) async {
         do {
-            if browsed[kind] == nil { browsed[kind] = try await everything(kind) }
+            if fetched[kind] == nil { fetched[kind] = try await everything(kind) }
             let list = makeList(kind.plural)
-            list.show(browsed[kind] ?? [], note: "Nothing here yet")
+            list.show(fetched[kind] ?? [], note: "Nothing here yet")
             open(list)
         } catch {
-            show(problem: AppError.from(error).errorDescription ?? "", buttons: [])
+            message(AppError.from(error).errorDescription ?? "")
+        }
+    }
+
+    /// All lists, before anybody asks for them: together they are smaller than half a minute of music.
+    private func fetchAhead() {
+        fetching = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            for kind in CarLists.kinds {
+                guard !Task.isCancelled, let self, self.model.settings.isConfigured else { return }
+                if self.fetched[kind] == nil { self.fetched[kind] = try? await self.everything(kind) }
+            }
         }
     }
 
@@ -200,7 +214,7 @@ final class Car: NSObject {
         let there = screen.templates
         opened.removeAll { l in !there.contains { $0 === l.template } }
         opened.append(list)
-        list.template.trailingNavigationBarButtons = [CPBarButton(image: UIImage(systemName: "mic.fill") ?? UIImage()) { [weak self] _ in self?.model.talk.begin() }]
+        list.template.trailingNavigationBarButtons = [CPBarButton(image: UIImage(systemName: "mic.fill") ?? UIImage(), handler: does { $0.model.talk.begin() })]
         screen.pushTemplate(list.template, animated: true) { _, _ in }
     }
 
@@ -224,15 +238,20 @@ final class Car: NSObject {
         let liked = model.player.current?.liked == true, new = "\(liked) \(model.player.queue.next != nil)"
         guard new != buttons else { return }
         buttons = new
-        func button(_ symbol: String, _ action: @escaping (AppModel) -> Void) -> CPNowPlayingImageButton {
-            CPNowPlayingImageButton(image: UIImage(systemName: symbol) ?? UIImage()) { [weak self] _ in
-                if let self { action(self.model) }
+        let mic = CPNowPlayingImageButton(image: UIImage(systemName: "mic.fill") ?? UIImage(), handler: does { $0.model.talk.begin() })
+        let heart = CPNowPlayingImageButton(image: UIImage(systemName: liked ? "heart.fill" : "heart") ?? UIImage(), handler: does { $0.model.toggleLike() })
+        heart.isSelected = liked
+        CPNowPlayingTemplate.shared.updateNowPlayingButtons([mic, heart])
+        CPNowPlayingTemplate.shared.isUpNextButtonEnabled = model.player.queue.next != nil
+    }
+
+    /// For CarPlay's buttons, which may call from any thread.
+    private func does(_ action: @escaping @MainActor (Car) -> Void) -> (Any) -> Void {
+        { [weak self] _ in
+            Task { @MainActor in
+                if let self { action(self) }
             }
         }
-        let heart = button(liked ? "heart.fill" : "heart") { $0.toggleLike() }
-        heart.isSelected = liked
-        CPNowPlayingTemplate.shared.updateNowPlayingButtons([button("mic.fill") { $0.talk.begin() }, heart])
-        CPNowPlayingTemplate.shared.isUpNextButtonEnabled = model.player.queue.next != nil
     }
 
     // MARK: talking
@@ -255,11 +274,7 @@ final class Car: NSObject {
         }
         if t.isListening && !model.settings.autoStop {
             let alert = sendAlert ?? CPAlertTemplate(titleVariants: ["Tap Send when you're done", "I'm listening"], actions: [
-                CPAlertAction(title: "Send", style: .default) { [weak self] _ in
-                    self?.sendAlert = nil           // it closes now, but not because of Cancel
-                    self?.model.talk.finish()
-                },
-                CPAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in self?.model.talk.cancel() },
+                CPAlertAction(title: "Send", style: .default, handler: does { $0.model.talk.finish() }),
             ])
             sendAlert = alert
             overlay.show(alert)
@@ -274,36 +289,38 @@ final class Car: NSObject {
         }
     }
 
-    /// Cancel was pressed.
+    /// Cancel was pressed on the voice screen.
     private func closed(_ t: CPTemplate) {
-        if t === voice?.template || t === sendAlert { model.talk.cancel() }
+        if t === voice?.template { model.talk.cancel() }
     }
 
     // MARK: messages
 
-    /// The DJ's answers are spoken and heard. Only what went wrong comes up on the screen, and goes away by itself.
+    /// The DJ's answers are spoken and heard. Only what went wrong comes up on the screen.
     private func tell(_ card: Card?) {
         guard let card, card.problem != nil || card.fromTalk else { return }
-        var buttons: [(String, @MainActor (Car) -> Void)] = []
-        if card.problem?.isConnection == true {
-            buttons.append(("Play saved songs", { car in Task { await car.playSaved() } }))
+        if card.fromTalk {
+            message(card.text, button: "Talk again", seconds: 5) { $0.model.talk.begin() }
+        } else if card.problem?.isConnection == true {
+            Task {
+                guard await !model.player.songs.saved().isEmpty else { return message(card.text) }
+                message(card.text, button: "Play saved songs") { car in Task { await car.playSaved() } }
+            }
         } else if card.retry {
-            buttons.append(("Try again", { $0.model.sendAgain() }))
-        } else if card.fromTalk {
-            buttons.append(("Talk again", { $0.model.talk.begin() }))
+            message(card.text, button: "Try again") { $0.model.sendAgain() }
+        } else {
+            message(card.text)
         }
-        show(problem: card.text, buttons: buttons)
     }
 
-    private func show(problem text: String, buttons: [(String, @MainActor (Car) -> Void)]) {
-        let actions = buttons.map { title, action in
-            CPAlertAction(title: title, style: .default) { [weak self] _ in
-                self?.overlay.show(nil)
-                if let self { action(self) }
-            }
-        }
-        let close = CPAlertAction(title: "Close", style: .cancel) { [weak self] _ in self?.overlay.show(nil) }
-        overlay.show(CPAlertTemplate(titleVariants: [text], actions: actions + [close]), seconds: 8)
+    /// An audio app's message has room for one button; CarPlay drops all others. So it goes away by itself, too.
+    private func message(_ text: String, button: String = "OK", seconds: Double = 8, _ action: @escaping @MainActor (Car) -> Void = { _ in }) {
+        let short = text.components(separatedBy: ". ")[0]           // for small screens
+        let button = CPAlertAction(title: button, style: .default, handler: does {
+            $0.overlay.show(nil)
+            action($0)
+        })
+        overlay.show(CPAlertTemplate(titleVariants: short == text ? [text] : [text, short], actions: [button]), seconds: seconds)
     }
 }
 
