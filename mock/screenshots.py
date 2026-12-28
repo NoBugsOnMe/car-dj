@@ -15,8 +15,9 @@ if not os.path.exists("raw/manifest.json"):
 for test in json.load(open("raw/manifest.json")):
     for a in test.get("attachments", []):
         name = re.sub(r"_\d+_[0-9A-F-]{36}", "", a.get("suggestedHumanReadableName") or a["exportedFileName"])
-        if not a["exportedFileName"].endswith(".png"):       # event logs, recordings
-            continue
         name = re.sub(r"[^\w .-]", "", name)
-        shutil.copy(os.path.join("raw", a["exportedFileName"]), os.path.join(folder, name))
+        kind = os.path.splitext(a["exportedFileName"])[1]
+        # pictures, and what the tests say was on the screen when something was missing; not Xcode's own logs and recordings
+        if kind == ".png" or kind == ".txt" and name.startswith(("missing-", "card-")):
+            shutil.copy(os.path.join("raw", a["exportedFileName"]), os.path.join(folder, os.path.splitext(name)[0] + kind))
 print(sorted(os.listdir(folder)))

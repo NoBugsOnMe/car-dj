@@ -33,6 +33,8 @@ final class Settings: ObservableObject {
     // playback
     @Published var evenLoudness: Bool { didSet { d.set(evenLoudness, forKey: "evenLoudness") } }
     @Published var skipSilence: Bool { didSet { d.set(skipSilence, forKey: "skipSilence") } }
+    /// Over Bluetooth the microphone stays ready between requests (see AudioSession).
+    @Published var keepMicReady: Bool { didSet { d.set(keepMicReady, forKey: "keepMicReady") } }
     @Published var cellularQuality: Int { didSet { d.set(cellularQuality, forKey: "cellularQuality") } }
     @Published var cacheAhead: Int { didSet { d.set(cacheAhead, forKey: "cacheAhead") } }
     @Published var cacheLimitGB: Int { didSet { d.set(cacheLimitGB, forKey: "cacheLimitGB") } }
@@ -78,6 +80,7 @@ final class Settings: ObservableObject {
 
         evenLoudness = d.object(forKey: "evenLoudness") as? Bool ?? true
         skipSilence = d.object(forKey: "skipSilence") as? Bool ?? true
+        keepMicReady = d.object(forKey: "keepMicReady") as? Bool ?? true
         cellularQuality = d.object(forKey: "cellularQuality") as? Int ?? 256
         cacheAhead = d.object(forKey: "cacheAhead") as? Int ?? 3
         cacheLimitGB = d.object(forKey: "cacheLimitGB") as? Int ?? 2

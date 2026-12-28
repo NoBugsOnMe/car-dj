@@ -196,11 +196,13 @@ enum PlayerAction: Equatable {
     /// Minutes; 0 = after this track, below 0 = timer off.
     case sleep(Int)
     case speed(Double)
-    case volume(Double)
+    /// Louder or quieter by this much, or to a level between 0 and 1.
+    case volume(by: Double)
+    case volumeTo(Double)
 }
 
 extension PlayerAction: Decodable {
-    enum CodingKeys: String, CodingKey { case type, seconds, minutes, rate, by }
+    enum CodingKeys: String, CodingKey { case type, seconds, minutes, rate, by, to }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -215,7 +217,14 @@ extension PlayerAction: Decodable {
         case "seek_by": self = .seekBy(c.number(.seconds) ?? 0)
         case "sleep": self = .sleep(Int(c.number(.minutes) ?? 0))
         case "speed": self = .speed(c.number(.rate) ?? 1)
-        case "volume": self = .volume(c.number(.by) ?? 0)
+        case "volume":
+            if let to = c.number(.to) {
+                self = .volumeTo(min(1, max(0, to)))
+            } else if let by = c.number(.by) {
+                self = .volume(by: by)
+            } else {
+                throw DecodingError.dataCorruptedError(forKey: .by, in: c, debugDescription: "volume without a number")
+            }
         default: throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown action")
         }
     }

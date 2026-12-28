@@ -56,12 +56,43 @@ final class WalkTests: XCTestCase {
     @discardableResult
     private func wait(_ e: XCUIElement, _ seconds: Double = 12, _ what: String = "", file: StaticString = #filePath, line: UInt = #line) -> Bool {
         let there = e.waitForExistence(timeout: seconds)
-        if !there { photo("missing-" + (what.isEmpty ? "element" : what)) }
+        if !there {
+            photo("missing-" + (what.isEmpty ? "element" : what))
+            describe("missing-" + what)
+        }
         XCTAssertTrue(there, "not there: \(what) \(e)", file: file, line: line)
         return there
     }
 
+    /// What is on the screen, in words: for finding out what went wrong.
+    private func describe(_ name: String) {
+        let a = XCTAttachment(string: app.debugDescription)
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+
+    /// Closes the DJ's answer and makes sure that touches get through.
+    private func closeCard() {
+        app.buttons["Close"].firstMatch.tap()
+        let gone = app.buttons["Close"].firstMatch.waitForNonExistence(4)
+        if !gone { describe("card-stays") }
+        XCTAssertTrue(gone, "the card is still there: the touch didn't get through")
+    }
+
     private func pause(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
+
+    /// Until it is in the middle of the screen, clear of the bars above and below.
+    private func scroll(to e: XCUIElement) {
+        let window = app.windows.firstMatch.frame
+        for _ in 0..<8 {
+            if e.exists && e.frame.midY > window.height * 0.25 && e.frame.midY < window.height * 0.75 { return }
+            let up = !e.exists || e.frame.midY > window.height / 2
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.65 : 0.4))
+            from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.35 : 0.6)))
+            pause(0.6)
+        }
+    }
 
     /// By identifier, whatever kind of element SwiftUI makes of it.
     private var mic: XCUIElement { app.descendants(matching: .any).matching(identifier: "mic").firstMatch }
@@ -114,7 +145,7 @@ final class WalkTests: XCTestCase {
         let after = seconds(position)
         XCTAssertGreaterThan(after, before, "the song doesn't advance (\(before) → \(after))")
 
-        app.buttons["Close"].firstMatch.tap()
+        closeCard()
         pause(1)
         photo("06-now-playing")
 
@@ -126,7 +157,7 @@ final class WalkTests: XCTestCase {
         app.buttons["Livelier"].firstMatch.tap()
         wait(app.buttons["Back to what was playing"].firstMatch, 8, "undo")
         photo("08-adjusted")
-        app.buttons["Close"].firstMatch.tap()
+        closeCard()
 
         app.buttons["Up next"].firstMatch.tap()
         wait(app.staticTexts["Now playing"], 5, "queue")
@@ -192,7 +223,7 @@ final class WalkTests: XCTestCase {
         pause(0.8)
 
         let albums = app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Albums'")).firstMatch
-        for _ in 0..<4 where !(albums.exists && albums.isHittable) { app.swipeUp(velocity: .slow) }
+        scroll(to: albums)
         if wait(albums, 5, "albums") { albums.tap() }
         wait(app.textFields["Filter"], 6, "album list")
         pause(2.5)
@@ -219,7 +250,7 @@ final class WalkTests: XCTestCase {
         app.buttons["Forward 30 seconds"].tap()
         pause(3)
         XCTAssertGreaterThan(seconds(position), 775)
-        if app.buttons["Close"].exists { app.buttons["Close"].firstMatch.tap() }
+        if app.buttons["Close"].exists { closeCard() }
         pause(1)
         photo("31-book-clean")
         ask("play a dj mix")
@@ -294,7 +325,7 @@ final class WalkTests: XCTestCase {
         XCTAssertEqual(times["ahead"] as? Int, 1, "\(times)")
         XCTAssertLessThan(times["last_word_to_answer"] as? Int ?? 9999, 1500, "\(times)")
         print("times of a spoken request: \(times)")
-        app.buttons["Close"].firstMatch.tap()
+        closeCard()
         pause(1)
         photo("73-landscape-now-playing")
         app.buttons["Library"].firstMatch.tap()
@@ -316,7 +347,7 @@ final class WalkTests: XCTestCase {
         wait(app.buttons["Neon Harbour"].firstMatch, 16, "choices")
         pause(1)
         photo("81-large-answer")
-        app.buttons["Close"].firstMatch.tap()
+        closeCard()
         pause(1)
         photo("82-large-now-playing")
         app.buttons["Library"].firstMatch.tap()
@@ -327,5 +358,16 @@ final class WalkTests: XCTestCase {
         app.buttons["Settings"].firstMatch.tap()
         pause(1.5)
         photo("84-large-settings")
+    }
+}
+
+private extension XCUIElement {
+    func waitForNonExistence(_ seconds: Double) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while exists {
+            if Date() > end { return false }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        return true
     }
 }

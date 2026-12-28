@@ -11,7 +11,7 @@ struct RootView: View {
     var body: some View {
         ZStack {
             Backdrop()
-            NowPlayingView()
+            NowPlayingView().accessibilityHidden(talk.showing)
             // It is always there and only shown and hidden. Coming and going with an animation, it once stayed behind
             // invisibly and caught every touch.
             ListeningView(on: talk.showing)

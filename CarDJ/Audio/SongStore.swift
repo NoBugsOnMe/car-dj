@@ -28,6 +28,7 @@ actor SongStore {
     private var limit: Int64
     /// Songs of the queue that must not be removed to make room.
     private var needed: Set<String> = []
+    private var onSaved: (@Sendable (String) -> Void)?
 
     init(folder: URL? = nil, limit: Int64 = 2 << 30) {
         // the folder version 1 used, so its songs are still there
@@ -61,6 +62,8 @@ actor SongStore {
     }
 
     // MARK: fetching
+
+    func tellWhenSaved(_ tell: @escaping @Sendable (String) -> Void) { onSaved = tell }
 
     /// Fetch these, in this order; anything else that was waiting is dropped.
     func fetch(_ list: [Wanted], keep: [String]) {
@@ -113,6 +116,7 @@ actor SongStore {
         index[Self.name(w.track.id)] = Entry(track: w.track, bytes: size, used: Date())
         prune()
         save()
+        onSaved?(w.track.id)
     }
 
     // MARK: what is there

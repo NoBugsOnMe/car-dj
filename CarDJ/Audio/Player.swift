@@ -93,6 +93,7 @@ final class Player: ObservableObject {
     private var ducking: Float = 1
     private var fade: Task<Void, Never>?
     private var prefetching: Task<Void, Never>?
+    private var revival: Task<Void, Never>?
 
     private var subsonic: Subsonic { Subsonic(settings: settings) }
 
@@ -122,6 +123,9 @@ final class Player: ObservableObject {
             Task { @MainActor in self?.itemEnded(item) }
         }
         setUpRemoteCommands()
+        Task { [songs] in
+            await songs.tellWhenSaved { [weak self] id in Task { @MainActor in self?.songSaved(id) } }
+        }
     }
 
     // MARK: what is on
@@ -148,6 +152,7 @@ final class Player: ObservableObject {
             return
         }
         awaitingSound = true
+        if level < 0.1 { setVolume(to: 1) }         // whoever asks for music wants to hear it
         load(from: startAt)
         play()
         queueChanged()
@@ -230,6 +235,8 @@ final class Player: ObservableObject {
             let at = resumeAt
             resumeAt = nil
             load(from: at)
+        } else if currentLoaded?.item.status == .failed {
+            load(from: clock.elapsed)       // the connection went away during a long pause
         }
         tellStarted()
         av.defaultRate = Float(speed)
@@ -355,9 +362,15 @@ final class Player: ObservableObject {
 
     // MARK: volume (the listener's, the DJ talking over the music, silence while recording)
 
-    func changeVolume(by delta: Double) {
-        level = min(1, max(0.1, level + Float(delta)))
+    /// Relative to the volume of the phone and the car, which an app can't change. Returns the new level in percent.
+    @discardableResult
+    func changeVolume(by delta: Double) -> Int { setVolume(to: max(0.1, Double(level) + delta)) }
+
+    @discardableResult
+    func setVolume(to new: Double) -> Int {
+        level = Float(min(1, max(0, new)))
         applyVolume(over: 0.3)
+        return Int((level * 100).rounded())
     }
 
     /// 1 = normal, 0.25 = under the DJ's voice, 0 = silent for the microphone.
@@ -440,7 +453,7 @@ final class Player: ObservableObject {
             local = false
         }
         let item = AVPlayerItem(asset: asset)
-        item.preferredForwardBufferDuration = long ? 120 : 60
+        item.preferredForwardBufferDuration = long ? 600 : 300          // dead zones; a whole song is only a few megabytes
         item.audioTimePitchAlgorithm = t.kind == .spoken ? .timeDomain : .spectral
         if settings.skipSilence, let end = t.end, end > begin + 20, t.duration - end > 1.5 {
             item.forwardPlaybackEndTime = CMTime(seconds: end + 0.2 - offset, preferredTimescale: 600)
@@ -504,6 +517,19 @@ final class Player: ObservableObject {
     private func forget(_ item: AVPlayerItem) {
         loaded[ObjectIdentifier(item)] = nil
         itemWatch[ObjectIdentifier(item)] = nil
+    }
+
+    private var nextLoaded: Loaded? { loaded.values.first { $0.entry == queue.next?.id } }
+    /// The next song will play without a connection.
+    var nextIsSaved: Bool { nextLoaded?.local ?? false }
+
+    /// A song has arrived on the phone. When it is the next one, it plays from here and not from the stream prepared earlier:
+    /// there may be no connection when its turn comes.
+    private func songSaved(_ id: String) {
+        guard queue.next?.track.id == id, let l = nextLoaded, !l.local else { return }
+        if av.items().contains(l.item) { av.remove(l.item) }
+        forget(l.item)
+        loadNext()
     }
 
     // MARK: AVFoundation's news
@@ -704,6 +730,19 @@ final class Player: ObservableObject {
         guard background != .invalid else { return }
         UIApplication.shared.endBackgroundTask(background)
         background = .invalid
+    }
+
+    /// The audio session was changed for the microphone, and AVFoundation may have paused because of that: go on, as soon as
+    /// `mayPlay` (not over the phone's speaker while the car is still coming back).
+    func keepGoing(when mayPlay: @escaping @MainActor () -> Bool) {
+        revival?.cancel()
+        revival = Task { [weak self] in
+            for pause in [0.1, 0.3, 0.6, 1.0, 1.0] {
+                try? await Task.sleep(nanoseconds: UInt64(pause * 1e9))
+                guard !Task.isCancelled, let self, self.wantsPlay else { return }
+                if self.av.timeControlStatus == .paused, let l = self.currentLoaded, l.item.status == .readyToPlay, l.seek == 0, mayPlay() { self.av.play() }
+            }
+        }
     }
 
     /// AVFoundation paused by itself (a call, a removed headset).

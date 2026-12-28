@@ -35,6 +35,8 @@ struct ResponseTimes: Equatable {
     /// How often the recording was cut at a pause, and whether the answer to such a cut was used.
     var cuts = 0
     var ahead = false
+    /// From the tap until the microphone was open.
+    var microphone: Int?
 
     var report: [String: Any] {
         var r: [String: Any] = ["what": "request", "ahead": ahead ? 1 : 0, "cuts": cuts]
@@ -45,6 +47,7 @@ struct ResponseTimes: Equatable {
         r["answer_to_sound"] = sound
         r["last_word_to_answer"] = wordToAnswer
         r["last_word_to_sound"] = wordToSound
+        r["mic_ms"] = microphone
         return r
     }
 }
@@ -65,7 +68,7 @@ final class AppModel: ObservableObject {
     let talk: Talk
     let library: Library
     private let speaker: Speaker
-    private let session = AudioSession()
+    private let session: AudioSession
 
     @Published private(set) var mix = Mix()
     @Published var card: Card?
@@ -104,11 +107,19 @@ final class AppModel: ObservableObject {
     private init() {
         connection = Connection(settings: settings)
         player = Player(settings: settings, connection: connection)
-        talk = Talk(settings: settings)
+        session = AudioSession(settings: settings)
+        talk = Talk(settings: settings, microphone: Self.microphone(session))
         library = Library(settings: settings, connection: connection)
         speaker = Speaker(settings: settings)
         connectParts()
         restore()
+    }
+
+    private static func microphone(_ session: AudioSession) -> Microphone {
+        #if DEBUG
+        if AppEnvironment.overrides["CARDJ_FAKE_MIC"] == "1" { return ScriptedMicrophone() }
+        #endif
+        return PhoneMicrophone(session: session)
     }
 
     private func connectParts() {
@@ -156,6 +167,16 @@ final class AppModel: ObservableObject {
             Task { await self?.library.refresh() }
         }
         session.onEvent = { [weak self] e in self?.audioEvent(e) }
+        session.onSwitch = { [weak self] in
+            guard let self else { return }
+            if !self.session.isReady { self.talk.microphone.discard() }
+            self.player.keepGoing { [weak self] in self?.session.isWhereItWas == true }
+        }
+        settings.$keepMicReady.dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, !self.talk.isListening else { return }
+                self.session.rest()
+            }.store(in: &watches)
 
         player.$status.combineLatest(settings.$keepAwake).receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateIdleTimer() }.store(in: &watches)
@@ -304,7 +325,7 @@ final class AppModel: ObservableObject {
 
     private func run(_ request: Request, spoken: Bool) async {
         let sent = Date(), r = request.recording
-        var t = ResponseTimes(listening: r.map { Int($0.seconds * 1000) }, tapToSend: Self.ms(request.ended, sent), cuts: r?.cuts ?? 0)
+        var t = ResponseTimes(listening: r.map { Int($0.seconds * 1000) }, tapToSend: Self.ms(request.ended, sent), cuts: r?.cuts ?? 0, microphone: r?.opened)
         var done = false
         // over a bad connection the request is tried again for a few seconds before giving up
         for wait in [0, 1, 2, 4] as [UInt64] {
@@ -358,7 +379,7 @@ final class AppModel: ObservableObject {
         let sent = Date()
         ahead = Task { [weak self] in
             guard let self else { return }
-            var t = ResponseTimes(listening: Int(r.seconds * 1000), cuts: r.cuts, ahead: true)
+            var t = ResponseTimes(listening: Int(r.seconds * 1000), cuts: r.cuts, ahead: true, microphone: r.opened)
             try? await self.dj.command(audio: r.parts, ticket: r.ticket, ahead: true, context: self.context("mic")) { [weak self] e in
                 guard let self, !Task.isCancelled else { return }
                 switch e {
@@ -417,6 +438,11 @@ final class AppModel: ObservableObject {
         guard let t = times else { return }
         var values = t.report
         if !talk.microphone.cutsWork { values["cuts_fail"] = 1 }
+        // what kind of sound the car gets; no names of devices
+        values["output"] = AudioSession.output?.rawValue ?? "none"
+        values["hz"] = Int(AVAudioSession.sharedInstance().sampleRate)
+        values["channels"] = AVAudioSession.sharedInstance().outputNumberOfChannels
+        if t.microphone != nil { values["rest_ms"] = session.restTook }
         dj.metrics(values)
     }
     private func fail(_ e: AppError, heard: String?) {
@@ -480,7 +506,8 @@ final class AppModel: ObservableObject {
         case .seekBy(let s): player.skip(by: s)
         case .sleep(let minutes): player.setSleep(minutes: minutes)
         case .speed(let rate): player.setSpeed(rate)
-        case .volume(let by): player.changeVolume(by: by)
+        case .volume(let by): say("Volume \(player.changeVolume(by: by))%")
+        case .volumeTo(let level): say("Volume \(player.setVolume(to: level))%")
         }
         if case .shuffle = action { queueEdited() }
     }

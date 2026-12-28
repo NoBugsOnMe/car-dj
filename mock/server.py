@@ -185,9 +185,9 @@ def make_music():
         if not os.path.exists(aac):
             tune(wav, n)
             if shutil.which("afconvert"):
-                subprocess.run(["afconvert", "-f", "adts", "-d", "aac@44100", "-b", "96000", wav, aac], check=True)
+                subprocess.run(["afconvert", "-f", "adts", "-d", "aac@44100", "-b", "64000", wav, aac], check=True)
             elif shutil.which("ffmpeg"):
-                subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", wav, "-c:a", "aac", "-b:a", "96k", "-f", "adts", aac], check=True)
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", wav, "-c:a", "aac", "-b:a", "64k", "-f", "adts", aac], check=True)
             else:
                 print("no AAC encoder: streams will be empty", file=sys.stderr)
                 open(aac, "wb").close()
@@ -195,16 +195,18 @@ def make_music():
 
 
 def stream(song, offset):
-    """Seven minutes of its tune, from `offset` on."""
+    """Its tune over and over, as long as the song is, from `offset` on."""
     data = TUNES[int(hashlib.md5(song.encode()).hexdigest(), 16) % len(TUNES)]
-    at = 0
-    if offset and data:
-        at = int(len(data) * ((offset % 60) / 75))
-        at = data.find(b"\xff\xf1", at) if data.find(b"\xff\xf1", at) >= 0 else data.find(b"\xff\xf9", at)
+    if not data:
+        return data
+    at = int(len(data) * ((offset % 60) / 75))
+    if at:
+        at = min(x for x in (data.find(b"\xff\xf1", at), data.find(b"\xff\xf9", at), len(data)) if x >= 0)
+    seconds = SONGS.get(song, {"duration": 420})["duration"] - offset + 1
     if song.startswith("short"):        # breaks off after six seconds
-        return (data[max(0, at):] + data)[:len(data) * 6 // 75]
-    return data[max(0, at):] + data * 5
-
+        seconds = 6
+    size = int(max(1, seconds) * len(data) / 75)
+    return (data[at:] + data * (size // len(data) + 1))[:size]
 
 # -- the DJ ---------------------------------------------------------------------------------------------------------
 

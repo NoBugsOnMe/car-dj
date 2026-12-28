@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 struct SettingsView: View {
@@ -7,6 +8,7 @@ struct SettingsView: View {
     @AppStorage("visualizerStyle") private var visualizer = "bars"
     @State private var voices = DJVoice.defaults
     @State private var usage = SongStore.Usage()
+    @State private var output = ""
 
     var body: some View {
         NavigationStack {
@@ -61,6 +63,7 @@ struct SettingsView: View {
                 Section {
                     Toggle("Even loudness", isOn: $settings.evenLoudness)
                     Toggle("Skip silence between songs", isOn: $settings.skipSilence)
+                    Toggle("Keep the microphone ready", isOn: $settings.keepMicReady)
                     Picker("Quality on cellular", selection: $settings.cellularQuality) {
                         Text("High (256 kbps)").tag(256)
                         Text("Medium (160 kbps)").tag(160)
@@ -71,7 +74,10 @@ struct SettingsView: View {
                         Text("Wave").tag("wave")
                         Text("Off").tag("off")
                     }
-                } header: { Text("Playback") } footer: { Text("Changes to the sound apply from the next song on.") }
+                } header: { Text("Sound") } footer: {
+                    Text("Loudness, silence and quality change from the next song on. With the microphone kept ready it opens a little faster over "
+                         + "Bluetooth. Turn that off if music sounds like a phone call in your car.")
+                }
 
                 Section {
                     Stepper("Load \(settings.cacheAhead) songs ahead", value: $settings.cacheAhead, in: 1...15)
@@ -116,13 +122,18 @@ struct SettingsView: View {
 
                 Section {
                     if let t = model.times { LabeledContent("Last request", value: Self.describe(t)) }
+                    LabeledContent("Sound output", value: output)
                     LabeledContent("Version", value: "\(AppEnvironment.version) (\(AppEnvironment.build))")
                     Button { model.sheet = .whatsNew } label: { Label("What's new", systemImage: "sparkles") }
                 } header: { Text("About") }
             }
             .navigationTitle("Settings")
             .toolbar { Button("Done") { model.sheet = nil }.type(17, .semibold) }
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: DispatchQueue.main)) { _ in
+                output = AudioSession.outputText
+            }
             .task {
+                output = AudioSession.outputText
                 usage = await model.player.songs.usage
                 let list = await model.voices()
                 if !list.isEmpty { voices = list }
@@ -292,9 +303,10 @@ struct WhatsNewView: View {
     @EnvironmentObject private var model: AppModel
 
     private let news: [(String, String, String)] = [
-        ("mic.fill", "Just talk, get music", "One tap. It stops when you stop talking, and the DJ is already thinking while you pause for breath."),
-        ("square.grid.2x2.fill", "Your whole library", "Albums, DJ mixes, audiobooks and stations, by voice or by touch. Books go on where you stopped."),
+        ("mic.fill", "Just talk, get music", "One tap. It stops when you do, and the DJ is already thinking while you pause for breath."),
+        ("square.grid.2x2.fill", "Your whole library", "Albums, DJ mixes, audiobooks and stations, by voice or by touch."),
         ("arrow.uturn.backward", "Misheard?", "Tap what you meant, or go back to what was playing."),
+        ("car.fill", "Full sound with CarPlay", "Music uses the car's music channel, not the phone channel."),
         ("speaker.wave.2.fill", "Even sound", "Songs are equally loud, and the silence between them is gone."),
         ("iphone", "Dead zones", "Songs you've heard stay on the phone and play without a connection."),
         ("star.fill", "Your own buttons", "Pin what you ask for often. The sleep timer and more are behind the three dots."),
@@ -303,10 +315,10 @@ struct WhatsNewView: View {
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 18) {
                     Text("New in Car DJ \(AppEnvironment.version)")
                         .font(.system(.largeTitle, design: .rounded).weight(.bold))
-                        .padding(.top, 34)
+                        .padding(.top, 28)
                     ForEach(news, id: \.1) { n in
                         HStack(alignment: .top, spacing: 16) {
                             Image(systemName: n.0).font(.system(size: 20, weight: .semibold)).foregroundColor(.white)

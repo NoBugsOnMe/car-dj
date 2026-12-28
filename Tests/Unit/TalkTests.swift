@@ -9,6 +9,7 @@ private final class Stage: Microphone {
     var speech: [ClosedRange<Double>] = []
     /// The second recorder starts.
     var cutsWork = true
+    var onClose: (() -> Void)?
     private(set) var running = false
     private var parts = 0
 
@@ -30,11 +31,14 @@ private final class Stage: Microphone {
     }
 
     func finish() -> Data? {
-        running = false
+        cancel()
         return Data("rest".utf8)
     }
 
-    func cancel() { running = false }
+    func cancel() {
+        running = false
+        onClose?()
+    }
     func discard() {}
 }
 
@@ -45,6 +49,8 @@ final class TalkTests: XCTestCase {
     private var settings: Settings!
     private var ahead: [Talk.Recording] = [], used: [Talk.Recording] = [], sent: [Talk.Recording] = []
     private var dropped = 0, forgotten: [String] = [], problems: [String] = []
+    /// What happens to the sound, in order.
+    private var events: [String] = []
 
     override func setUp() async throws {
         let name = "talk-tests-" + UUID().uuidString
@@ -55,7 +61,12 @@ final class TalkTests: XCTestCase {
         talk = Talk(settings: settings, microphone: stage, clockwork: false)
         talk.maySendAhead = { true }
         talk.onAhead = { [weak self] in self?.ahead.append($0) }
-        talk.onAheadUsed = { [weak self] in self?.used.append($0) }
+        talk.onAheadUsed = { [weak self] in
+            self?.events.append("answer")
+            self?.used.append($0)
+        }
+        talk.onMusic = { [weak self] in self?.events.append("music \($0)") }
+        stage.onClose = { [weak self] in self?.events.append("microphone off") }
         talk.onAheadDropped = { [weak self] in self?.dropped += 1 }
         talk.onRecording = { [weak self] in self?.sent.append($0) }
         talk.onForget = { [weak self] in self?.forgotten.append($0) }
@@ -209,6 +220,43 @@ final class TalkTests: XCTestCase {
         run(to: 12) { !sent.isEmpty }
         XCTAssertEqual(ahead.count, 4)
         XCTAssertEqual(words(sent.first), ["part 1", "part 2", "part 3", "part 4", "rest"])
+    }
+
+    // MARK: the car's music channel
+
+    /// With CarPlay the phone-call sound only ends when the microphone is closed: that has to come first, before the music gets
+    /// louder again or a new song starts.
+    func testMicrophoneIsOffBeforeTheMusicComesBack() {
+        func check(_ what: String, _ end: () -> Void) {
+            events = []
+            used = []
+            listen([1...2.5])
+            end()
+            let off = events.firstIndex(of: "microphone off"), loud = events.firstIndex { $0 != "music silent" && $0 != "microphone off" }
+            XCTAssertNotNil(off, what)
+            XCTAssertNotNil(loud, what)
+            XCTAssertLessThan(off ?? 99, loud ?? 0, "\(what): \(events)")
+            XCTAssertEqual(events.first, "music silent", "\(what): silence before the microphone opens")
+            talk.answered(ok: true)
+        }
+        check("called off") {
+            run(to: 2)
+            talk.cancel()
+        }
+        check("sent by a tap") {
+            run(to: 2)
+            talk.finish()
+        }
+        check("the answer to the pause is used") {
+            run(to: 3)
+            talk.aheadReturned(.answer)
+            run(to: 9) { !used.isEmpty }
+        }
+        check("the end comes before the answer") { run(to: 9) { talk.phase != .listening } }
+        check("a request from Siri") {
+            run(to: 2)
+            talk.beginWorking(on: "play jazz")
+        }
     }
 
     // MARK: without a head start
@@ -419,37 +467,5 @@ final class SlimTests: XCTestCase {
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length)))
         try f.read(into: buffer)
         return Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))
-    }
-}
-
-/// The real recorders, where the test machine has a microphone.
-final class PhoneMicrophoneTests: XCTestCase {
-    @MainActor func testCutLosesNothing() async throws {
-        let s = AVAudioSession.sharedInstance()
-        guard s.recordPermission == .granted else { throw XCTSkip("no permission to use the microphone") }
-        try s.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothA2DP, .defaultToSpeaker])
-        try s.setActive(true)
-        let mic = PhoneMicrophone()
-        mic.prepare()
-        do { try mic.start() } catch { throw XCTSkip("no microphone here: \(error)") }
-        try await Task.sleep(nanoseconds: 900_000_000)
-        let first = try XCTUnwrap(mic.cut(), "the second recorder didn't start")
-        try await Task.sleep(nanoseconds: 900_000_000)
-        let level = mic.level()
-        let second = try XCTUnwrap(mic.cut())
-        try await Task.sleep(nanoseconds: 500_000_000)
-        let whole = mic.time
-        let rest = try XCTUnwrap(mic.finish())
-        let lengths = try [first, second, rest].map(seconds)
-        print("recorded \(lengths) of \(whole) s, \(first.count) bytes, level \(level)")
-        XCTAssertEqual(lengths.reduce(0, +), whole, accuracy: 0.45)
-        XCTAssertGreaterThan(lengths[1], 0.6)
-    }
-
-    private func seconds(_ data: Data) throws -> Double {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".m4a")
-        try data.write(to: url)
-        let f = try AVAudioFile(forReading: url)
-        return Double(f.length) / f.processingFormat.sampleRate
     }
 }

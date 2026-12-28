@@ -25,6 +25,7 @@ protocol Microphone: AnyObject {
 /// The phone's own microphone. Requests are 16 kHz mono AAC, a few dozen kilobytes.
 @MainActor
 final class PhoneMicrophone: Microphone {
+    private let session: MicrophoneSession
     private var recorder: AVAudioRecorder?
     /// Ready to take over: a recording can only be read once its recorder has stopped, so at a cut the next one starts first.
     private var spare: AVAudioRecorder?
@@ -35,8 +36,11 @@ final class PhoneMicrophone: Microphone {
     private var cutAt = -1.0
     private(set) var cutsWork = true
 
+    init(session: MicrophoneSession) { self.session = session }
+
+    /// Only where the microphone may stay ready between requests (see AudioSession).
     func prepare() {
-        guard recorder == nil, AVAudioSession.sharedInstance().recordPermission == .granted else { return }
+        guard recorder == nil, session.isReady, AVAudioSession.sharedInstance().recordPermission == .granted else { return }
         recorder = try? make()
     }
 
@@ -52,18 +56,16 @@ final class PhoneMicrophone: Microphone {
     }
 
     func start() throws {
-        let s = AVAudioSession.sharedInstance()
-        try? s.setActive(true)
-        if let mic = s.availableInputs?.first(where: { $0.portType == .builtInMic }), s.preferredInput?.portType != .builtInMic {
-            try? s.setPreferredInput(mic)
-        }
-        if recorder?.record() != true {
-            // nothing prepared, or it went stale: a fresh one
-            recorder = try make()
-            guard recorder?.record() == true else {
-                recorder = nil
-                throw AppError.server("The microphone isn't available right now. Is another app using it?")
+        do {
+            try session.listen()
+            if recorder?.record() != true {
+                // nothing prepared, or it went stale: a fresh one
+                recorder = try make()
+                guard recorder?.record() == true else { throw AppError.server("The microphone isn't available right now. Is another app using it?") }
             }
+        } catch {
+            close()
+            throw error
         }
         began = ProcessInfo.processInfo.systemUptime
         cutAt = -1
@@ -107,18 +109,23 @@ final class PhoneMicrophone: Microphone {
     private func read(_ r: AVAudioRecorder) -> Data? { (try? Data(contentsOf: r.url)).map(M4A.slim) }
 
     func finish() -> Data? {
-        guard let r = recorder else { return nil }
-        r.stop()
-        recorder = nil
-        spare = nil
-        return read(r)
+        let r = recorder
+        r?.stop()
+        close()
+        return r.flatMap(read)
     }
 
     func cancel() {
         recorder?.stop()
         recorder?.deleteRecording()
+        close()
+    }
+
+    /// The car gets its music channel back before anything becomes louder.
+    private func close() {
         recorder = nil
         spare = nil
+        session.rest()
     }
 
     func discard() {

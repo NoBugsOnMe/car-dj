@@ -71,7 +71,12 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(try action(#"{"type": "seek_to", "seconds": 600}"#), .seekTo(600))
         XCTAssertEqual(try action(#"{"type": "sleep", "minutes": 0}"#), .sleep(0))
         XCTAssertEqual(try action(#"{"type": "speed", "rate": 1.25}"#), .speed(1.25))
-        XCTAssertEqual(try action(#"{"type": "volume", "by": -0.2}"#), .volume(-0.2))
+        XCTAssertEqual(try action(#"{"type": "volume", "by": -0.2}"#), .volume(by: -0.2))
+        XCTAssertEqual(try action(#"{"type": "volume", "to": 0.5}"#), .volumeTo(0.5))
+        XCTAssertEqual(try action(#"{"type": "volume", "to": 0}"#), .volumeTo(0))
+        XCTAssertEqual(try action(#"{"type": "volume", "to": 40}"#), .volumeTo(1))
+        XCTAssertThrowsError(try action(#"{"type": "volume"}"#))
+        XCTAssertNil(try decode(Answer.self, #"{"intent": "volume", "action": {"type": "volume"}}"#).action, "nothing happens")
         XCTAssertEqual(try action(#"{"type": "previous"}"#), .previous)
         XCTAssertThrowsError(try action(#"{"type": "explode"}"#))
     }

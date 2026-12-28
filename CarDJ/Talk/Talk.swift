@@ -26,6 +26,8 @@ final class Talk: ObservableObject {
         var seconds: Double
         var cuts = 0
         var lastWord: Date?
+        /// Milliseconds from the tap until the microphone was open.
+        var opened: Int?
     }
 
     @Published private(set) var phase = Phase.idle
@@ -74,22 +76,13 @@ final class Talk: ObservableObject {
     private var aheadWords: String?
     private var timer: Timer?
     private var asking = false
+    private var opened: Int?
 
-    /// `microphone`, `clockwork`: for the tests, which bring their own microphone and call `tick` themselves.
-    init(settings: Settings, microphone: Microphone? = nil, clockwork: Bool = true) {
+    /// `clockwork`: off for the tests, which call `tick` themselves.
+    init(settings: Settings, microphone: Microphone, clockwork: Bool = true) {
         self.settings = settings
+        self.microphone = microphone
         self.clockwork = clockwork
-        if let microphone {
-            self.microphone = microphone
-            return
-        }
-        #if DEBUG
-        if AppEnvironment.overrides["CARDJ_FAKE_MIC"] == "1" {
-            self.microphone = ScriptedMicrophone()
-            return
-        }
-        #endif
-        self.microphone = PhoneMicrophone()
     }
 
     var isListening: Bool { phase == .listening }
@@ -113,6 +106,7 @@ final class Talk: ObservableObject {
             return
         }
         // the microphone hears the car's speakers: silence first
+        let tapped = ProcessInfo.processInfo.systemUptime
         onMusic?(.silent)
         do {
             try microphone.start()
@@ -122,6 +116,7 @@ final class Talk: ObservableObject {
             onProblem?(error.localizedDescription)
             return
         }
+        opened = Int(((ProcessInfo.processInfo.systemUptime - tapped) * 1000).rounded())
         Haptics.listen(settings)
         if settings.sounds { tones.play(.listen) }
         switch settings.pause {
@@ -224,7 +219,7 @@ final class Talk: ObservableObject {
 
     private var recording: Recording {
         let lastWord = detector.began == nil ? nil : Date().addingTimeInterval(detector.lastVoice - microphone.time)
-        return Recording(parts: parts, ticket: ticket, seconds: microphone.time, cuts: headStart.cuts, lastWord: lastWord)
+        return Recording(parts: parts, ticket: ticket, seconds: microphone.time, cuts: headStart.cuts, lastWord: lastWord, opened: opened)
     }
 
     // MARK: the end

@@ -6,12 +6,13 @@ import XCTest
 @MainActor
 class SoundCase: XCTestCase {
     fileprivate var player: Player!
+    fileprivate var settings: Settings!
 
     fileprivate func makePlayer(_ environment: [String: String]) throws {
-        let s = Settings(defaults: UserDefaults(suiteName: "player-tests-" + UUID().uuidString)!, environment: environment)
-        try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothA2DP, .defaultToSpeaker])
+        settings = Settings(defaults: UserDefaults(suiteName: "player-tests-" + UUID().uuidString)!, environment: environment)
+        try AVAudioSession.sharedInstance().setCategory(.playback)
         try AVAudioSession.sharedInstance().setActive(true)
-        player = Player(settings: s, connection: Connection(settings: s))
+        player = Player(settings: settings, connection: Connection(settings: settings))
     }
 
     fileprivate func wait(_ seconds: Double, until done: () -> Bool) async -> Bool {
@@ -45,12 +46,12 @@ final class FileTests: SoundCase {
     }
 
     /// A saved song with a chord in it.
-    private func song(start: Double? = nil) throws -> Track {
-        let t = Track(id: "test-" + UUID().uuidString, title: "Chord", duration: 30, gain: -6, start: start)
+    private func song(start: Double? = nil, seconds: Int = 30) throws -> Track {
+        let t = Track(id: "test-" + UUID().uuidString, title: "Chord", duration: Double(seconds), gain: -6, start: start)
         let url = player.songs.dir.appendingPathComponent(t.id + ".aac")
         files.append(url)
         let f = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 2])
-        let n = AVAudioFrameCount(30 * 44100), buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: n))
+        let n = AVAudioFrameCount(seconds * 44100), buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: n))
         buffer.frameLength = n
         for i in 0..<Int(n) {
             let x = 0.2 * (sinf(Float(i) * 0.02) + sinf(Float(i) * 0.09) + sinf(Float(i) * 0.4))
@@ -97,6 +98,55 @@ final class FileTests: SoundCase {
         XCTAssertTrue(goesOn, now)
         let heard = await passesTheTap()
         XCTAssertTrue(heard, "the sound of the second song doesn't pass the tap")
+    }
+
+    /// "Two more songs, then stop": the DJ has nothing more to add.
+    func testStopsAtTheEnd() async throws {
+        var asked = 0
+        player.onQueueLow = { asked += 1 }
+        player.start([try song(seconds: 2), try song(seconds: 2)])
+        let second = await wait(12) { player.queue.index == 1 && player.status == .playing }
+        XCTAssertTrue(second, now)
+        let ended = await wait(8) { player.status == .paused }
+        XCTAssertTrue(ended, now)
+        let before = asked, moved = await wait(2) { player.status != .paused }
+        XCTAssertFalse(moved, "it stays quiet: \(now)")
+        XCTAssertEqual(asked, before, "and doesn't keep asking")
+        XCTAssertLessThan(asked, 5)
+        // unless more songs come after all
+        player.append([try song()])
+        let goesOn = await wait(8) { player.queue.index == 2 && player.status == .playing }
+        XCTAssertTrue(goesOn, now)
+    }
+
+    /// The microphone changes the audio session twice at every request; the music has to survive that.
+    func testMusicGoesOnAfterListening() async throws {
+        let session = AudioSession(settings: settings)
+        session.onSwitch = { [weak self] in self?.player.keepGoing { session.isWhereItWas } }
+        player.start([try song()])
+        let started = await plays(from: 0.3)
+        XCTAssertTrue(started, now)
+        for _ in 1...2 {
+            try session.listen()
+            _ = await wait(0.7) { false }
+            session.rest()
+            _ = await wait(0.7) { false }
+        }
+        let at = player.clock.elapsed, goesOn = await wait(5) { player.status == .playing && player.clock.elapsed > at + 0.6 }
+        XCTAssertTrue(goesOn, "\(now), was at \(at)")
+        player.pause()
+        try session.listen()
+        session.rest()
+        let wrong = await wait(1.5) { player.status == .playing }
+        XCTAssertFalse(wrong, "but nobody wants to hear music that was paused")
+    }
+
+    func testVolume() throws {
+        XCTAssertEqual(player.setVolume(to: 0.5), 50)
+        XCTAssertEqual(player.changeVolume(by: 0.2), 70)
+        XCTAssertEqual(player.changeVolume(by: -5), 10)
+        XCTAssertEqual(player.setVolume(to: 0), 0)
+        XCTAssertEqual(player.changeVolume(by: 0.2), 20)
     }
 
     func testStartsWhereItShould() async throws {
@@ -155,6 +205,20 @@ final class StreamTests: SoundCase {
         XCTAssertTrue(second, now)
         XCTAssertTrue(heardToo)
         XCTAssertEqual(player.queue.index, 1)
+    }
+
+    /// The next song comes from the phone as soon as it is there, so that a dead zone between two songs isn't heard.
+    func testNextSongFromThePhone() async {
+        player.start(tracks(2))
+        let started = await plays(from: 0.1)
+        XCTAssertTrue(started, now)
+        let saved = await wait(20) { player.nextIsSaved }
+        XCTAssertTrue(saved, "still the stream")
+        XCTAssertEqual(player.status, .playing, "and the current song doesn't notice")
+        player.next()
+        let goesOn = await wait(8) { player.queue.index == 1 && player.status == .playing && player.clock.elapsed > 0.1 }, heard = await passesTheTap()
+        XCTAssertTrue(goesOn, now)
+        XCTAssertTrue(heard)
     }
 
     /// The connection breaks in the middle of a song: it goes on from there, not with the next one.
