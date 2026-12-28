@@ -28,7 +28,16 @@ if [ "${CARPLAY:-}" = 1 ]; then
 {"CARDJ_DJ_URL": "http://127.0.0.1:8095", "CARDJ_ND_URL": "http://127.0.0.1:4533", "CARDJ_USER": "listener", "CARDJ_PASSWORD": "secret",
  "CARDJ_TOKEN": "mock-token", "CARDJ_FAKE_MIC": "1", "CARDJ_CAR_GREETING": "for the best passenger there is"}
 EOF
+  busy() { echo "== $1 ($(sysctl -n vm.loadavg))"; top -l 2 -n 12 -o cpu -stats command,cpu | tail -12; }
+  busy "before the car"
   bash mock/carplay.sh "$udid" || { xcrun simctl delete "$udid"; exit 1; }
+  busy "the car is connected"
+  sleep 45; busy "45 s later"
+  osascript -e 'tell application "System Events" to set visible of process "Simulator" to false' || true
+  sleep 15; busy "Simulator hidden"
+  xcrun simctl spawn "$udid" launchctl list | grep -iE "maps|carplay" || true
+  xcrun simctl terminate "$udid" com.apple.Maps || true
+  sleep 15; busy "without Maps"
   export TEST_RUNNER_CARDJ_CARPLAY=1
   xcrun simctl spawn "$udid" log stream --level debug --style compact --predicate \
     '(process == "CarDJ" AND (subsystem == "com.cardj.app" OR messageType == error OR messageType == fault)) OR (process CONTAINS "CarPlay" AND (messageType == error OR messageType == fault))' \

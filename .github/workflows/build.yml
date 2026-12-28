@@ -4,12 +4,17 @@ on:
   push:
     branches: [main, next]
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Only build, test or carplay (empty: everything)"
+        default: ""
 
 permissions:
   contents: write
 
 jobs:
   build:
+    if: ${{ !inputs.only || inputs.only == 'build' }}
     runs-on: macos-15-intel      # Apple-silicon runners are often short; same Xcode
     timeout-minutes: 30
     steps:
@@ -108,6 +113,7 @@ jobs:
           retention-days: 7
 
   test:
+    if: ${{ !inputs.only || inputs.only == 'test' }}
     name: Test (${{ matrix.phone }}, iOS ${{ matrix.ios }})
     runs-on: macos-15-intel      # Apple-silicon runners are often short; same Xcode
     timeout-minutes: 60
@@ -166,8 +172,9 @@ jobs:
   # The app on a car's screen. That screen can only be switched on in the Simulator's menu, by a scripted click, so a hiccup there
   # shows up as a failed job but doesn't fail the build.
   carplay:
-    name: CarPlay (iPhone 14, iOS 16.4)
-    runs-on: macos-15             # with a graphics chip: two screens are too much for the Intel machines
+    if: ${{ !inputs.only || inputs.only == 'carplay' }}
+    name: CarPlay (iPhone SE (3rd generation), iOS 16.4)
+    runs-on: macos-15-intel
     timeout-minutes: 45
     continue-on-error: true
     steps:
@@ -187,14 +194,14 @@ jobs:
         run: |
           xcodegen generate
           xcodebuild build-for-testing -project CarDJ.xcodeproj -scheme CarDJ -destination "generic/platform=iOS Simulator" \
-            -derivedDataPath dd CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- \
+            -derivedDataPath dd ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- \
             CODE_SIGN_ENTITLEMENTS="$PWD/mock/carplay.entitlements" 2>&1 | tee simulator-build.log | grep -E "error:|BUILD" || true
           grep -q "TEST BUILD SUCCEEDED" simulator-build.log
 
       - name: The car's screens
         run: |
           for i in $(seq 60); do curl -sf http://127.0.0.1:8095/v1/health && break; sleep 1; done
-          CARPLAY=1 bash mock/test-on.sh "iPhone 14" 16.4 -only-testing:CarDJUITests/CarWalkTests
+          CARPLAY=1 bash mock/test-on.sh "iPhone SE (3rd generation)" 16.4 -only-testing:CarDJUITests/CarWalkTests
 
       - uses: actions/upload-artifact@v5
         if: ${{ !cancelled() }}
