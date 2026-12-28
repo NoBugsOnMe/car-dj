@@ -28,6 +28,10 @@ jobs:
           if grep -rnE '#available|#unavailable|@available\(iOS (1[7-9]|[2-9][0-9])' CarDJ; then
             echo "::error::availability checks / newer-API code found"; exit 1
           fi
+          # CarPlay: iOS 16 ends an audio app that shows one of these. They compile, so nothing else would tell.
+          if grep -rnE 'CP(ActionSheet|Contact|Information|Map|PointOfInterest|Search)Template' CarDJ; then
+            echo "::error::a CarPlay template that audio apps may not use on iOS 16"; exit 1
+          fi
 
       - name: Generate the Xcode project
         run: xcodegen generate
@@ -61,7 +65,10 @@ jobs:
         run: |
           APP=build/Release-iphoneos/CarDJ.app
           ldid -Sentitlements.plist "$APP/CarDJ"
-          ldid -e "$APP/CarDJ"
+          ldid -e "$APP/CarDJ" | tee signed.txt
+          # what makes iOS show the app in the car, and what it opens there
+          grep -q com.apple.developer.carplay-audio signed.txt
+          test "$(/usr/libexec/PlistBuddy -c 'Print :UIApplicationSceneManifest:UISceneConfigurations:CPTemplateApplicationSceneSessionRoleApplication:0:UISceneDelegateClassName' "$APP/Info.plist")" = CarDJ.CarSceneDelegate
           mkdir -p Payload && cp -R "$APP" Payload/
           zip -qry CarDJ.ipa Payload
 
@@ -155,6 +162,57 @@ jobs:
             mock.log
             simulator-build.log
           retention-days: 7
+
+  # The app on a car's screen. That screen can only be switched on in the Simulator's menu, by a scripted click, so a hiccup there
+  # shows up as a failed job but doesn't fail the build.
+  carplay:
+    name: CarPlay (iPhone 14, iOS 16.4)
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Toolchain
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app
+          bash .github/tools.sh
+
+      - name: "In the background: the mock server, and the iOS 16.4 simulator, which the runner doesn't have"
+        run: |
+          nohup python3 mock/server.py > mock.log 2>&1 &
+          nohup xcodebuild -downloadPlatform iOS -buildVersion 16.4 > runtime.log 2>&1 &
+
+      - name: Build for the simulator, signed with the CarPlay entitlement
+        run: |
+          xcodegen generate
+          xcodebuild build-for-testing -project CarDJ.xcodeproj -scheme CarDJ -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath dd CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- \
+            CODE_SIGN_ENTITLEMENTS="$PWD/mock/carplay.entitlements" 2>&1 | tee simulator-build.log | grep -E "error:|BUILD" || true
+          grep -q "TEST BUILD SUCCEEDED" simulator-build.log
+
+      - name: The car's screens
+        run: |
+          for i in $(seq 60); do curl -sf http://127.0.0.1:8095/v1/health && break; sleep 1; done
+          CARPLAY=1 bash mock/test-on.sh "iPhone 14" 16.4 -only-testing:CarDJUITests/CarWalkTests
+
+      - uses: actions/upload-artifact@v5
+        if: ${{ !cancelled() }}
+        with:
+          name: screenshots CarPlay
+          path: shots
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v5
+        if: ${{ !cancelled() }}
+        with:
+          name: test-logs CarPlay
+          path: |
+            logs
+            mock.log
+            simulator-build.log
+          retention-days: 7
+
   release:
     # The direct download for the iPhone, only from main. It doesn't wait for the tests: what comes to main has passed them
     # on `next`, and a missing Mac at GitHub shouldn't hold up an update.

@@ -55,7 +55,7 @@ struct CoverView: View {
         }
 
         /// Swift's own hash changes with every start of the app.
-        static func hash(_ s: String) -> UInt64 { s.utf8.reduce(14_695_981_039_346_656_037) { ($0 ^ UInt64($1)) &* 1_099_511_628_211 } }
+        nonisolated static func hash(_ s: String) -> UInt64 { s.utf8.reduce(14_695_981_039_346_656_037) { ($0 ^ UInt64($1)) &* 1_099_511_628_211 } }
     }
 }
 

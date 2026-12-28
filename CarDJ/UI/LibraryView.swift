@@ -154,8 +154,7 @@ struct PickGrid: View {
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
     private static func colour(_ i: Int) -> LinearGradient {
-        let hues = [0.76, 0.93, 0.60, 0.05, 0.47, 0.84, 0.13, 0.55]
-        let h = hues[i % hues.count]
+        let h = Color.buttonHues[i % Color.buttonHues.count]
         return LinearGradient(colors: [Color(hue: h, saturation: 0.62, brightness: 0.62), Color(hue: h + 0.04 > 1 ? h - 0.04 : h + 0.04, saturation: 0.72, brightness: 0.4)],
                               startPoint: .topLeading, endPoint: .bottomTrailing)
     }

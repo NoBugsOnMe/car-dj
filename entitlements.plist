@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Applied with ldid for TrollStore: an app identifier and a keychain group so the Keychain works. -->
+<!-- Applied with ldid for TrollStore: an app identifier and a keychain group so the Keychain works, and what makes iOS show the
+     app on a car's CarPlay screen. -->
 <plist version="1.0">
 <dict>
 	<key>application-identifier</key>
@@ -11,6 +12,8 @@
 	<array>
 		<string>CARDJAPP01.com.cardj.app</string>
 	</array>
+	<key>com.apple.developer.carplay-audio</key>
+	<true/>
 	<key>get-task-allow</key>
 	<false/>
 </dict>

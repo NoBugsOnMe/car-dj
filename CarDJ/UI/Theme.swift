@@ -10,6 +10,8 @@ extension Color {
     static let surfaceStrong = Color.white.opacity(0.14)
     static let secondaryText = Color.white.opacity(0.68)
     static let faintText = Color.white.opacity(0.48)
+    /// For buttons next to each other, on the phone and in the car.
+    static let buttonHues = [0.76, 0.93, 0.60, 0.05, 0.47, 0.84, 0.13, 0.55]
 }
 
 extension LinearGradient {

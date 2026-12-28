@@ -46,6 +46,8 @@ final class Settings: ObservableObject {
     @Published var wheelTalk: Bool { didSet { d.set(wheelTalk, forKey: "wheelTalk") } }
     /// Heart and "never again" on the lock screen (iOS may show them where Previous was).
     @Published var lockScreenHeart: Bool { didSet { d.set(lockScreenHeart, forKey: "lockScreenHeart") } }
+    /// Shown for a moment when the app opens on a CarPlay screen; empty: nothing.
+    @Published var carGreeting: String { didSet { d.set(carGreeting, forKey: "carGreeting") } }
 
     /// The listener's own buttons, in their order.
     @Published var presets: [Pick] {
@@ -90,6 +92,7 @@ final class Settings: ObservableObject {
         playWhenCarConnects = d.bool(forKey: "playWhenCarConnects")
         wheelTalk = d.bool(forKey: "wheelTalk")
         lockScreenHeart = d.bool(forKey: "lockScreenHeart")
+        carGreeting = environment["CARDJ_CAR_GREETING"] ?? d.string(forKey: "carGreeting") ?? ""
 
         presets = d.data(forKey: "presets").flatMap { try? JSONDecoder().decode([Pick].self, from: $0) } ?? []
         history = d.stringArray(forKey: "history") ?? []

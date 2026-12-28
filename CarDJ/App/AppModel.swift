@@ -20,6 +20,8 @@ struct Card: Equatable, Identifiable {
     var problem: AppError?
     /// The last request can be sent again.
     var retry = false
+    /// From the microphone, not from the DJ: "I didn't hear anything."
+    var fromTalk = false
 }
 
 /// How long the last request took, in milliseconds.
@@ -113,6 +115,7 @@ final class AppModel: ObservableObject {
         speaker = Speaker(settings: settings)
         connectParts()
         restore()
+        diary("model made, app was \(UIApplication.shared.applicationState.rawValue)")
     }
 
     private static func microphone(_ session: AudioSession) -> Microphone {
@@ -155,7 +158,7 @@ final class AppModel: ObservableObject {
             self?.dropAhead()
             self?.dj.forget(ticket)
         }
-        talk.onProblem = { [weak self] text in self?.show(Card(text: text)) }
+        talk.onProblem = { [weak self] text in self?.show(Card(text: text, fromTalk: true)) }
         talk.onCancel = { [weak self] in self?.working?.cancel() }
 
         speaker.onTalking = { [weak self] on in
@@ -193,28 +196,56 @@ final class AppModel: ObservableObject {
 
     // MARK: the app comes and goes
 
+    /// To be seen on the phone, and on the car's own screen (CarPlay). With the app open in the car, iOS counts it as being in
+    /// front even while the phone is locked: it may use the microphone.
+    private var isOnPhone = false
+    private var isInCar = false
+
     func becameActive() {
+        isOnPhone = true
         session.activate()
         talk.microphone.prepare()
         guard settings.isConfigured else {
             if sheet == nil { sheet = .setup }
             return
         }
-        dj.warm()
-        Task {
-            await connection.check()
-            await library.refresh()
-            await showLastQueue()
-        }
+        lookHome()
         if sheet == nil, settings.seenVersion != AppEnvironment.version, !AppEnvironment.isTest || AppEnvironment.overrides["CARDJ_NEWS"] == "1" {
             sheet = .whatsNew
         }
     }
 
     func wentToBackground() {
-        if talk.isListening { talk.cancel() }
-        talk.microphone.discard()
+        isOnPhone = false
+        left()
+    }
+
+    /// The audio session is left alone here: what is playing in the car goes on until there is something else to hear.
+    func openedInCar() {
+        isInCar = true
+        if settings.isConfigured { lookHome() }
+    }
+
+    func closedInCar() {
+        isInCar = false
+        left()
+    }
+
+    private func left() {
+        if !isOnPhone && !isInCar {
+            if talk.isListening { talk.cancel() }
+            talk.microphone.discard()
+        }
         save()
+    }
+
+    private func lookHome() {
+        dj.warm()
+        Task {
+            await connection.check()
+            await library.refresh()
+            await showLastQueue()
+        }
     }
 
     /// cardj://listen, cardj://ask?text=…, cardj://play, cardj://pause
@@ -626,15 +657,15 @@ final class AppModel: ObservableObject {
     /// The listener changed the queue by hand.
     func queueEdited() { dj.queue(player.queue.ids, index: max(0, player.queue.index)) }
 
-    func playSaved() {
-        Task {
-            let songs = await player.songs.saved()
-            guard !songs.isEmpty else { return say("No songs saved on this phone yet") }
-            let music = songs.filter { $0.kind == .song }
-            player.start((music.isEmpty ? songs : music).shuffled())
-            mix = Mix(title: "Saved on this phone", kind: "songs", summary: "")
-            hideCard()
-        }
+    func playSaved() { Task { await playSavedSongs() } }
+
+    func playSavedSongs() async {
+        let songs = await player.songs.saved()
+        guard !songs.isEmpty else { return say("No songs saved on this phone yet") }
+        let music = songs.filter { $0.kind == .song }
+        player.start((music.isEmpty ? songs : music).shuffled())
+        mix = Mix(title: "Saved on this phone", kind: "songs", summary: "")
+        hideCard()
     }
 
     // MARK: cards and notices

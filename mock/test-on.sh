@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs the tests on one simulated phone:  mock/test-on.sh "iPhone 14" 16.4 [xcodebuild arguments, e.g. -only-testing:…]
 # Needs: xcodebuild build-for-testing into dd/, and mock/server.py running. Pictures end up in shots/<phone> iOS <version>/.
+# With CARPLAY=1 the phone is connected to a car's screen; dd/ then has to be signed with mock/carplay.entitlements.
 set -uo pipefail
 phone=$1 ios=$2
 shift 2
@@ -21,9 +22,17 @@ xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --
 
 log="logs/$name.log" result="results/$name.xcresult"
 mkdir -p logs results
+if [ "${CARPLAY:-}" = 1 ]; then
+  bash mock/carplay.sh "$udid" || { xcrun simctl delete "$udid"; exit 1; }
+  export TEST_RUNNER_CARDJ_CARPLAY=1
+  xcrun simctl spawn "$udid" log stream --level debug --style compact --predicate \
+    '(process == "CarDJ" AND (subsystem == "com.cardj.app" OR messageType == error OR messageType == fault)) OR (process CONTAINS "CarPlay" AND (messageType == error OR messageType == fault))' \
+    > logs/system.log 2>&1 &
+fi
 xcodebuild test-without-building -project CarDJ.xcodeproj -scheme CarDJ -destination "id=$udid" -derivedDataPath dd \
   -resultBundlePath "$result" CODE_SIGNING_ALLOWED=NO "$@" 2>&1 | tee "$log" \
   | grep --line-buffered -E "error:|Test Case.*(passed|failed|skipped)|Executed|TEST" || true
+cp ~/Library/Logs/DiagnosticReports/CarDJ*.ips logs/ 2> /dev/null || true
 python3 mock/screenshots.py "$result" "shots/$name"
 xcrun simctl delete "$udid"
 grep -q "TEST EXECUTE SUCCEEDED" "$log"
