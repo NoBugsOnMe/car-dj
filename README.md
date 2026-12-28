@@ -60,7 +60,9 @@ own because it is untested whether every TrollStore version installs apps with e
 iOS shows an app in the car because of the entitlement `com.apple.developer.carplay-audio` in `entitlements.plist` (TrollStore keeps
 it; from the App Store or with a developer account Apple has to grant it) and opens the scene named in `Info.plist`. What an app may
 show there is made of Apple's templates. For an audio app on iOS 16 those are lists, grids, tab bars, Now Playing, alerts and the voice
-screen; any other one, an action sheet for example, ends the app, so the build looks for them.
+screen; any other one, an action sheet for example, ends the app, so the build looks for them. The app also ends with more than five
+screens in a row, and when anything but a list covers Now Playing. `CarOverlay` takes care of that: Now Playing goes away while somebody
+talks or a message is shown, and comes back afterwards.
 
 To try the app in a simulator against the mock server, start `python3 mock/server.py` and enter
 `http://127.0.0.1:8095`, token `mock-token`, and `http://127.0.0.1:4533`, user `listener`, password `secret`.
